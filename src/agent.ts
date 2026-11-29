@@ -2,7 +2,7 @@ import { entrypoint, task, interrupt, MemorySaver } from "@langchain/langgraph";
 // @ts-ignore
 import { getClient, getLiveDatabaseSchema } from "./db.js";
 // @ts-ignore
-import { getMigrationHistory } from "./rag.js";
+import { getMigrationHistory } from "./history.js";
 
 const generateSqlTask = task("generateSql", async (input: any) => {
   const liveSchema = await getLiveDatabaseSchema();
