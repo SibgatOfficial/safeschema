@@ -549,3 +549,32 @@ th {
     overflow-y: auto;
   }
 }
+
+/* 👈 REMOVE width, min-width, max-width, and resize */
+.sidebar {
+  height: 100%;
+  background-color: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+/* 👈 REMOVE the width: 300px */
+.trace-panel {
+  height: 100%;
+  background-color: #000;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.sash {
+  background-color: var(--border) !important;
+  width: 4px !important;
+  transition: background-color 0.2s;
+}
+.sash:hover {
+  background-color: var(--accent) !important;
+}
