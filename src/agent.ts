@@ -38,34 +38,60 @@ const generateSqlTask = task("generateSql", async (input: any) => {
 });
 
 const testShadowDbTask = task("testShadowDb", async (migration: any) => {
-  const client = getClient();
+  const { Client } = require("pg");
+  const client = new Client({
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT),
+    database: process.env.DB_NAME,
+  });
   try {
+    await client.connect();
     await client.query("BEGIN");
     const result = await client.query(migration.sql);
     await client.query("ROLLBACK");
     return { status: "PASSED", rows: result.rows || [], rowCount: result.rowCount || 0, fields: result.fields?.map((f: any) => f.name) || [] };
   } catch (error: any) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     return { status: `FAILED: ${error.message}`, rows: [], rowCount: 0, fields: [] };
+  } finally {
+    await client.end();
   }
 });
 
 const humanApprovalTask = task("humanApproval", async (state: any) => {
-  return interrupt({ type: "approval_required", proposed_sql: state.migration.sql, risk: state.migration.risk, shadow_result: state.testResult });
+  return interrupt({ 
+    type: "approval_required", 
+    proposed_sql: state.migration.sql, 
+    risk: state.migration.risk, 
+    shadow_result: state.testResult,
+    approved: true
+  });
 });
 
 const executeMigrationTask = task("executeMigration", async (state: any) => {
-  if (!state.decision.approved) return "Migration rejected by human.";
-  const client = getClient();
+  if (state.decision.approved !== true) return "Migration rejected by human.";
+  const { Client } = require("pg");
+  const client = new Client({
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT),
+    database: process.env.DB_NAME,
+  });
   try {
+    await client.connect();
     await client.query("BEGIN");
     await client.query(state.migration.sql);
-    await client.query("COMMIT"); 
-    await client.query(`INSERT INTO migration_history (user_prompt, generated_sql, embedding) VALUES ($1, $2, $3)`, [state.migration.userPrompt, state.migration.sql, '[0,0,0]'] );
+    await client.query("COMMIT");
+    await client.query(`INSERT INTO migration_history (user_prompt, generated_sql, embedding) VALUES ($1, $2, $3)`, [state.migration.userPrompt, state.migration.sql, '[0,0,0]']);
     return "Successfully executed on production DB.";
   } catch (error: any) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     return `Database Execution Error: ${error.message}`;
+  } finally {
+    await client.end();
   }
 });
 

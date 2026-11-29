@@ -164,7 +164,7 @@ function App() {
                       <span className="dot dot-red"></span><span className="dot dot-yellow"></span><span className="dot dot-green"></span>
                       <span className="editor-title">migration.sql (Editable)</span>
                     </div>
-                    <Editor height="200px" defaultLanguage="sql" value={sql} theme="vs-dark" onChange={(value) => setSql(value || "")} options={{ minimap: { enabled: false }, fontSize: 14, padding: { top: 16 }, scrollBeyondLastLine: false }} />
+                    <Editor height="200px" defaultLanguage="sql" value={sql} theme="vs-dark" onChange={(value) => setSql(value || "")} options={{ readOnly: true , minimap: { enabled: false }, fontSize: 14, padding: { top: 16 }, scrollBeyondLastLine: false }} />
                   </div>
                   {shadowResult && (
                     <div className="shadow-result-box">
