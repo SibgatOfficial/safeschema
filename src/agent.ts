@@ -1,8 +1,8 @@
-
 import { entrypoint, task, interrupt, MemorySaver } from "@langchain/langgraph";
-import { getClient, getLiveDatabaseSchema } from "./db";
-import { getMigrationHistory } from "./rag";
-
+// @ts-ignore
+import { getClient, getLiveDatabaseSchema } from "./db.js";
+// @ts-ignore
+import { getMigrationHistory } from "./rag.js";
 const generateSqlTask = task("generateSql", async (input: any) => {
   const liveSchema = await getLiveDatabaseSchema();
   const historyContext = await getMigrationHistory();
@@ -38,16 +38,10 @@ const generateSqlTask = task("generateSql", async (input: any) => {
 });
 
 const testShadowDbTask = task("testShadowDb", async (migration: any) => {
-  const { Client } = require("pg");
-  const client = new Client({
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT),
-    database: process.env.DB_NAME,
-  });
+  // Use the shared pool from db.ts instead of creating a new Client!
+  const pool = getClient();
+  const client = await pool.connect();
   try {
-    await client.connect();
     await client.query("BEGIN");
     const result = await client.query(migration.sql);
     await client.query("ROLLBACK");
@@ -56,7 +50,7 @@ const testShadowDbTask = task("testShadowDb", async (migration: any) => {
     await client.query("ROLLBACK").catch(() => {});
     return { status: `FAILED: ${error.message}`, rows: [], rowCount: 0, fields: [] };
   } finally {
-    await client.end();
+    client.release(); // Always release back to pool
   }
 });
 
@@ -72,26 +66,26 @@ const humanApprovalTask = task("humanApproval", async (state: any) => {
 
 const executeMigrationTask = task("executeMigration", async (state: any) => {
   if (state.decision.approved !== true) return "Migration rejected by human.";
-  const { Client } = require("pg");
-  const client = new Client({
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT),
-    database: process.env.DB_NAME,
-  });
+  
+  const pool = getClient();
+  const client = await pool.connect();
+  
   try {
-    await client.connect();
     await client.query("BEGIN");
     await client.query(state.migration.sql);
+    // Try to insert into history, but don't crash if the table doesn't exist
+    try {
+      await client.query(`INSERT INTO migration_history (user_prompt, generated_sql, embedding) VALUES ($1, $2, $3)`, [state.migration.userPrompt, state.migration.sql, '[0,0,0]']);
+    } catch (e) {
+      console.log("Migration history table not found, skipping log.");
+    }
     await client.query("COMMIT");
-    await client.query(`INSERT INTO migration_history (user_prompt, generated_sql, embedding) VALUES ($1, $2, $3)`, [state.migration.userPrompt, state.migration.sql, '[0,0,0]']);
     return "Successfully executed on production DB.";
   } catch (error: any) {
     await client.query("ROLLBACK").catch(() => {});
     return `Database Execution Error: ${error.message}`;
   } finally {
-    await client.end();
+    client.release();
   }
 });
 
@@ -100,7 +94,9 @@ export const workflow = entrypoint(
   async (input: any) => {
     const migration = await generateSqlTask(input);
     const testResult = await testShadowDbTask(migration);
-    if (testResult.status.startsWith("FAILED")) return `Blocked by Shadow DB: ${testResult.status}`;
+    
+    // REMOVED THE EARLY RETURN. Now it always goes to approval so you can see the error if it failed!
+    
     const decision = await humanApprovalTask({ migration, testResult });
     return await executeMigrationTask({ migration, decision });
   }

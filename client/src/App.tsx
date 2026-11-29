@@ -4,7 +4,7 @@ import axios from "axios";
 import Editor from "@monaco-editor/react";
 import "./App.css";
 
-const API_URL = "https://safeschema.onrender.com"; 
+const API_URL = "http://localhost:3000"; 
 
 function App() {
   const [activeTab, setActiveTab] = useState<"migrations" | "evaluation">("migrations");
@@ -21,6 +21,9 @@ function App() {
   const [tableColumns, setTableColumns] = useState<string[]>([]);
   const [shadowResult, setShadowResult] = useState<any>(null);
   const [trace, setTrace] = useState<string[]>([]);
+  
+  // 1. ADDED: state to hold the thread_id
+  const [threadId, setThreadId] = useState<string | null>(null); 
 
   const [evalLoading, setEvalLoading] = useState(false);
   const [evalResults, setEvalResults] = useState<any>(null);
@@ -40,7 +43,14 @@ function App() {
     } catch (err) { console.error(err); }
   };
 
-  useEffect(() => { fetchSchema(); fetchTableData(); }, []);
+   // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const loadData = async () => {
+      await fetchSchema();
+      await fetchTableData();
+    };
+    loadData();
+  }, []);
 
   const startWorkflow = async (overridePrompt?: string) => {
     const activePrompt = overridePrompt || prompt;
@@ -57,6 +67,8 @@ function App() {
         setSql(res.data.interrupt.proposed_sql);
         setRisk(res.data.interrupt.risk);
         setShadowResult(res.data.interrupt.shadow_result);
+        // 2. ADDED: Save the thread_id from the backend!
+        setThreadId(res.data.thread_id); 
       } else if (res.data.result) {
         setResult(res.data.result);
         fetchSchema(); fetchTableData();
@@ -70,14 +82,18 @@ function App() {
   const resumeWorkflow = async (approved: boolean) => {
     setLoading(true); setTrace(prev => [...prev, `Decision: ${approved ? 'APPROVED' : 'REJECTED'}`]);
     try {
-      const res = await axios.post(`${API_URL}/resume`, { approved, editedSql: sql });
-      setResult(res.data.result); setSql(""); setRisk(""); setShadowResult(null);
+      // 3. ADDED: Send the thread_id back to the backend to resume correctly!
+      const res = await axios.post(`${API_URL}/resume`, { approved, thread_id: threadId });
+      setResult(res.data.result); 
+      setSql(""); 
+      setRisk(""); 
+      setShadowResult(null);
+      setThreadId(null); // Reset it
       fetchSchema(); fetchTableData();
-    } catch (err) { setError("Failed to resume."); }
+    } catch (err) { setError("Failed to resume."); console.log(err) }
     setLoading(false);
   };
 
-  // 👈 FIXED: Standard API call for evaluation so it doesn't hang
   const runEvaluation = async () => {
     setEvalLoading(true);
     setEvalResults(null);
@@ -162,7 +178,7 @@ function App() {
                   <div className="editor-window">
                     <div className="editor-header">
                       <span className="dot dot-red"></span><span className="dot dot-yellow"></span><span className="dot dot-green"></span>
-                      <span className="editor-title">migration.sql (Editable)</span>
+                      <span className="editor-title">migration.sql (Read-Only)</span>
                     </div>
                     <Editor height="200px" defaultLanguage="sql" value={sql} theme="vs-dark" onChange={(value) => setSql(value || "")} options={{ readOnly: true , minimap: { enabled: false }, fontSize: 14, padding: { top: 16 }, scrollBeyondLastLine: false }} />
                   </div>
@@ -182,11 +198,11 @@ function App() {
               )}
 
               {result && (
-                <div className={`result-card ${result.message?.includes("Error") || result.message?.includes("Blocked") ? "result-error" : "result-success"}`}>
-                  <h2>{result.message?.includes("Error") || result.message?.includes("Blocked") ? "Execution Blocked" : "Execution Successful"}</h2>
-                  <p>{result.message}</p>
+                <div className={`result-card ${typeof result === 'string' && (result.includes("Error") || result.includes("Blocked")) ? "result-error" : "result-success"}`}>
+                  <h2>{typeof result === 'string' && (result.includes("Error") || result.includes("Blocked")) ? "Execution Blocked" : "Execution Successful"}</h2>
+                  {/* 4. FIXED: Render the result properly (handles both string and object) */}
+                  <p>{typeof result === 'string' ? result : result.message}</p>
                   
-                  {/* 👈 THIS RENDERS THE RESULT DATA IF ANY EXISTS */}
                   {result.rows && result.rows.length > 0 && (
                     <div className="table-wrapper" style={{ marginTop: "20px", background: "var(--bg-panel)" }}>
                       <table>

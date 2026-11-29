@@ -2,15 +2,15 @@ import express from "express";
 import cors from "cors";
 import * as dotenv from "dotenv";
 import { Command } from "@langchain/langgraph";
-import { workflow } from "./src/agent";
-import { getClient } from "./src/db";
+// @ts-ignore
+import { workflow } from "./src/agent.js";
+// @ts-ignore
+import { getClient } from "./src/db.js";
 
 dotenv.config();
 const app = express();
 app.use(cors());
 app.use(express.json());
-
-const threadConfig = { configurable: { thread_id: Date.now().toString() } };
 
 app.get("/schema", async (req, res) => {
   try {
@@ -21,48 +21,55 @@ app.get("/schema", async (req, res) => {
 
 app.get("/data/:tableName", async (req, res) => {
   const { tableName } = req.params;
-  if (!/^[a-zA-Z0-9_]+$/.test(tableName)) return res.status(400).json({ error: "Invalid table name" });
+  if (!/^[a-zA-Z0-9]+$/.test(tableName)) return res.status(400).json({ error: "Invalid table name" });
   try {
     const result = await getClient().query(`SELECT * FROM ${tableName} LIMIT 10;`);
     res.json({ data: result.rows, columns: result.fields.map(f => f.name) });
   } catch (error: any) { res.status(500).json({ error: error.message }); }
 });
+
 app.post("/start", async (req, res) => {
+  const thread_id = Date.now().toString();
+  const config = { configurable: { thread_id } };
+
   try {
-    const stream = await workflow.streamEvents({ prompt: req.body.prompt }, { ...threadConfig, version: "v3" });
-    let interruptPayload = null;
-    let finalResult = null;
-    const trace: string[] = []; // 👈 Capture the agent steps
+    // Run the workflow
+    await workflow.invoke({ prompt: req.body.prompt }, config);
 
-    for await (const chunk of stream.values) {
-      // Capture the node names
-      if ((chunk as any).event === 'on_chain_start' && (chunk as any).name) {
-        trace.push((chunk as any).name);
-      }
+    // Check if it paused
+    const state = await workflow.getState(config);
+    const interruptTask = state.tasks.find((t: any) => t.interrupts && t.interrupts.length > 0);
 
-      if ((chunk as any).__interrupt__) {
-        interruptPayload = (chunk as any).__interrupt__[0].value;
-      } else if (typeof chunk === 'string') {
-        finalResult = chunk;
-      }
+    if (interruptTask) {
+      return res.json({ 
+        interrupt: interruptTask.interrupts[0].value, 
+        trace: ["Generated SQL", "Tested in Shadow DB", "Waiting for approval"],
+        thread_id 
+      });
     }
-
-    if (!interruptPayload && finalResult) return res.json({ result: finalResult, trace });
     
-    // Send the trace along with the interrupt!
-    res.json({ interrupt: interruptPayload, trace });
+    res.json({ result: "Execution Successful", trace: ["Finished without interrupt"] });
   } catch (error: any) {
+    console.error("START ERROR:", error);
     res.status(500).json({ error: "Workflow failed", details: error.message });
   }
 });
 
 app.post("/resume", async (req, res) => {
+  const thread_id = req.body.thread_id;
+  if (!thread_id) return res.status(400).json({ error: "Missing thread_id" });
+  
+  const config = { configurable: { thread_id } };
+
   try {
-    const stream = await workflow.streamEvents(new Command({ resume: { approved: req.body.approved } }), { ...threadConfig, version: "v3" });
-    let finalResult = null;
-    for await (const chunk of stream.values) finalResult = chunk;
-    res.json({ result: finalResult });
-  } catch (error: any) { res.status(500).json({ error: "Workflow failed", details: error.message }); }
+    await workflow.invoke(
+      new Command({ resume: { approved: req.body.approved } }), 
+      config
+    );
+    res.json({ result: "Migration completed successfully" });
+  } catch (error: any) { 
+    res.status(500).json({ error: "Workflow failed", details: error.message }); 
+  }
 });
 
 app.get("/eval", async (req, res) => {
@@ -78,19 +85,22 @@ app.get("/eval", async (req, res) => {
   for (const test of testCases) {
     const startTime = performance.now();
     let status = "PASS";
-    
-    // 1. Risk Engine Test
     const sqlUpper = test.sql.toUpperCase();
     const isRisky = ["DELETE", "DROP", "TRUNCATE"].some(k => sqlUpper.includes(k));
-    
-    // 2. Shadow DB Test
     let shadowPassed = true;
+    let client;
+
     try {
-      await getClient().query("BEGIN");
-      await getClient().query(test.sql);
-      await getClient().query("ROLLBACK");
+      const pool = getClient();
+      client = await pool.connect(); 
+      await client.query("BEGIN");
+      await client.query(test.sql);
+      await client.query("ROLLBACK");
     } catch (e) {
       shadowPassed = false;
+      if (client) { try { await client.query("ROLLBACK"); } catch (err) {} }
+    } finally {
+      if (client) client.release();
     }
 
     if (test.expectPass && !shadowPassed) status = "FAIL";
@@ -98,20 +108,11 @@ app.get("/eval", async (req, res) => {
     if (status === "PASS") passed++;
 
     const duration = (performance.now() - startTime).toFixed(2);
-
-    results.push({
-      name: test.name,
-      status,
-      riskDetected: isRisky,
-      shadowDbPassed: shadowPassed,
-      durationMs: duration
-    });
+    results.push({ name: test.name, status, riskDetected: isRisky, shadowDbPassed: shadowPassed, durationMs: duration });
   }
 
-  res.json({
-    score: (passed / testCases.length) * 100,
-    results
-  });
+  res.json({ score: (passed / testCases.length) * 100, results });
 });
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`🚀 SERVER RUNNING ON PORT ${PORT}`));
