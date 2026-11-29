@@ -3,6 +3,7 @@ import { entrypoint, task, interrupt, MemorySaver } from "@langchain/langgraph";
 import { getClient, getLiveDatabaseSchema } from "./db.js";
 // @ts-ignore
 import { getMigrationHistory } from "./rag.js";
+
 const generateSqlTask = task("generateSql", async (input: any) => {
   const liveSchema = await getLiveDatabaseSchema();
   const historyContext = await getMigrationHistory();
@@ -21,7 +22,8 @@ const generateSqlTask = task("generateSql", async (input: any) => {
   const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": `Bearer ${process.env.GROQ_API_KEY}` },
-    body: JSON.stringify({ model: "qwen/qwen3.8-27b", messages: [{ role: "user", content: prompt }], max_tokens: 500 }),
+    // 👈 FIX: Increased max_tokens to 1500 so it doesn't cut off "half SQL"
+    body: JSON.stringify({ model: "qwen/qwen3.8-27b", messages: [{ role: "user", content: prompt }], max_tokens: 1500 }),
   });
 
   const data = await response.json();
@@ -38,7 +40,6 @@ const generateSqlTask = task("generateSql", async (input: any) => {
 });
 
 const testShadowDbTask = task("testShadowDb", async (migration: any) => {
-  // Use the shared pool from db.ts instead of creating a new Client!
   const pool = getClient();
   const client = await pool.connect();
   try {
@@ -50,7 +51,7 @@ const testShadowDbTask = task("testShadowDb", async (migration: any) => {
     await client.query("ROLLBACK").catch(() => {});
     return { status: `FAILED: ${error.message}`, rows: [], rowCount: 0, fields: [] };
   } finally {
-    client.release(); // Always release back to pool
+    client.release(); 
   }
 });
 
@@ -67,18 +68,22 @@ const humanApprovalTask = task("humanApproval", async (state: any) => {
 const executeMigrationTask = task("executeMigration", async (state: any) => {
   if (state.decision.approved !== true) return "Migration rejected by human.";
   
+  // 👈 FIX: Use the edited SQL if the user changed it in Monaco Editor!
+  const finalSql = state.decision.editedSql || state.migration.sql;
+  
   const pool = getClient();
   const client = await pool.connect();
   
   try {
     await client.query("BEGIN");
-    await client.query(state.migration.sql);
-    // Try to insert into history, but don't crash if the table doesn't exist
+    await client.query(finalSql); // Execute the edited SQL
+    
     try {
-      await client.query(`INSERT INTO migration_history (user_prompt, generated_sql, embedding) VALUES ($1, $2, $3)`, [state.migration.userPrompt, state.migration.sql, '[0,0,0]']);
+      await client.query(`INSERT INTO migration_history (user_prompt, generated_sql, embedding) VALUES ($1, $2, $3)`, [state.migration.userPrompt, finalSql, '[0,0,0]']);
     } catch (e) {
       console.log("Migration history table not found, skipping log.");
     }
+    
     await client.query("COMMIT");
     return "Successfully executed on production DB.";
   } catch (error: any) {
@@ -95,7 +100,9 @@ export const workflow = entrypoint(
     const migration = await generateSqlTask(input);
     const testResult = await testShadowDbTask(migration);
     
-    // REMOVED THE EARLY RETURN. Now it always goes to approval so you can see the error if it failed!
+    if (testResult.status.startsWith("FAILED")) {
+      return `Blocked by Shadow DB: ${testResult.status}`;
+    }
     
     const decision = await humanApprovalTask({ migration, testResult });
     return await executeMigrationTask({ migration, decision });

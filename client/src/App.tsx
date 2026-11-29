@@ -22,7 +22,6 @@ function App() {
   const [shadowResult, setShadowResult] = useState<any>(null);
   const [trace, setTrace] = useState<string[]>([]);
   
-  // 1. ADDED: state to hold the thread_id
   const [threadId, setThreadId] = useState<string | null>(null); 
 
   const [evalLoading, setEvalLoading] = useState(false);
@@ -67,7 +66,6 @@ function App() {
         setSql(res.data.interrupt.proposed_sql);
         setRisk(res.data.interrupt.risk);
         setShadowResult(res.data.interrupt.shadow_result);
-        // 2. ADDED: Save the thread_id from the backend!
         setThreadId(res.data.thread_id); 
       } else if (res.data.result) {
         setResult(res.data.result);
@@ -82,13 +80,18 @@ function App() {
   const resumeWorkflow = async (approved: boolean) => {
     setLoading(true); setTrace(prev => [...prev, `Decision: ${approved ? 'APPROVED' : 'REJECTED'}`]);
     try {
-      // 3. ADDED: Send the thread_id back to the backend to resume correctly!
-      const res = await axios.post(`${API_URL}/resume`, { approved, thread_id: threadId });
+      // 🚨 THE FIX: We MUST send `editedSql: sql` so the backend runs your Monaco edits!
+      const res = await axios.post(`${API_URL}/resume`, { 
+        approved, 
+        thread_id: threadId,
+        editedSql: sql 
+      });
+      
       setResult(res.data.result); 
       setSql(""); 
       setRisk(""); 
       setShadowResult(null);
-      setThreadId(null); // Reset it
+      setThreadId(null); 
       fetchSchema(); fetchTableData();
     } catch (err) { setError("Failed to resume."); console.log(err) }
     setLoading(false);
@@ -178,9 +181,9 @@ function App() {
                   <div className="editor-window">
                     <div className="editor-header">
                       <span className="dot dot-red"></span><span className="dot dot-yellow"></span><span className="dot dot-green"></span>
-                      <span className="editor-title">migration.sql (Read-Only)</span>
-                    </div>
-                    <Editor height="200px" defaultLanguage="sql" value={sql} theme="vs-dark" onChange={(value) => setSql(value || "")} options={{ readOnly: true , minimap: { enabled: false }, fontSize: 14, padding: { top: 16 }, scrollBeyondLastLine: false }} />
+                     <span className="editor-title">migration.sql (Editable)</span>
+                          </div>
+                    <Editor height="200px" defaultLanguage="sql" value={sql} theme="vs-dark" onChange={(value) => setSql(value || "")} options={{ readOnly: false , minimap: { enabled: false }, fontSize: 14, padding: { top: 16 }, scrollBeyondLastLine: false }} />
                   </div>
                   {shadowResult && (
                     <div className="shadow-result-box">
@@ -200,7 +203,6 @@ function App() {
               {result && (
                 <div className={`result-card ${typeof result === 'string' && (result.includes("Error") || result.includes("Blocked")) ? "result-error" : "result-success"}`}>
                   <h2>{typeof result === 'string' && (result.includes("Error") || result.includes("Blocked")) ? "Execution Blocked" : "Execution Successful"}</h2>
-                  {/* 4. FIXED: Render the result properly (handles both string and object) */}
                   <p>{typeof result === 'string' ? result : result.message}</p>
                   
                   {result.rows && result.rows.length > 0 && (

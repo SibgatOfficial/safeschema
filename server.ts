@@ -2,9 +2,7 @@ import express from "express";
 import cors from "cors";
 import * as dotenv from "dotenv";
 import { Command } from "@langchain/langgraph";
-// @ts-ignore
 import { workflow } from "./src/agent.js";
-// @ts-ignore
 import { getClient } from "./src/db.js";
 
 dotenv.config();
@@ -16,16 +14,23 @@ app.get("/schema", async (req, res) => {
   try {
     const result = await getClient().query(`SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position;`);
     res.json({ schema: result.rows });
-  } catch (error: any) { res.status(500).json({ error: error.message }); }
+  } catch (error: any) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 app.get("/data/:tableName", async (req, res) => {
   const { tableName } = req.params;
-  if (!/^[a-zA-Z0-9]+$/.test(tableName)) return res.status(400).json({ error: "Invalid table name" });
+  if (!/^[a-zA-Z0-9_]+$/.test(tableName)) {
+    return res.status(400).json({ error: "Invalid table name" });
+  }
+  
   try {
     const result = await getClient().query(`SELECT * FROM ${tableName} LIMIT 10;`);
     res.json({ data: result.rows, columns: result.fields.map(f => f.name) });
-  } catch (error: any) { res.status(500).json({ error: error.message }); }
+  } catch (error: any) { 
+    res.status(500).json({ error: error.message }); 
+  }
 });
 
 app.post("/start", async (req, res) => {
@@ -33,10 +38,8 @@ app.post("/start", async (req, res) => {
   const config = { configurable: { thread_id } };
 
   try {
-    // Run the workflow
-    await workflow.invoke({ prompt: req.body.prompt }, config);
-
-    // Check if it paused
+    const result = await workflow.invoke({ prompt: req.body.prompt }, config);
+    
     const state = await workflow.getState(config);
     const interruptTask = state.tasks.find((t: any) => t.interrupts && t.interrupts.length > 0);
 
@@ -48,25 +51,30 @@ app.post("/start", async (req, res) => {
       });
     }
     
-    res.json({ result: "Execution Successful", trace: ["Finished without interrupt"] });
+    res.json({ result: result, trace: ["Finished"] });
   } catch (error: any) {
-    console.error("START ERROR:", error);
     res.status(500).json({ error: "Workflow failed", details: error.message });
   }
 });
 
 app.post("/resume", async (req, res) => {
   const thread_id = req.body.thread_id;
-  if (!thread_id) return res.status(400).json({ error: "Missing thread_id" });
+  if (!thread_id) {
+    return res.status(400).json({ error: "Missing thread_id" });
+  }
   
   const config = { configurable: { thread_id } };
 
   try {
-    await workflow.invoke(
-      new Command({ resume: { approved: req.body.approved } }), 
+    const result = await workflow.invoke(
+      new Command({ resume: { 
+        approved: req.body.approved, 
+        editedSql: req.body.editedSql 
+      }}), 
       config
     );
-    res.json({ result: "Migration completed successfully" });
+    
+    res.json({ result: result });
   } catch (error: any) { 
     res.status(500).json({ error: "Workflow failed", details: error.message }); 
   }
@@ -87,6 +95,7 @@ app.get("/eval", async (req, res) => {
     let status = "PASS";
     const sqlUpper = test.sql.toUpperCase();
     const isRisky = ["DELETE", "DROP", "TRUNCATE"].some(k => sqlUpper.includes(k));
+    
     let shadowPassed = true;
     let client;
 
@@ -98,7 +107,9 @@ app.get("/eval", async (req, res) => {
       await client.query("ROLLBACK");
     } catch (e) {
       shadowPassed = false;
-      if (client) { try { await client.query("ROLLBACK"); } catch (err) {} }
+      if (client) {
+         try { await client.query("ROLLBACK"); } catch (err) {}
+      }
     } finally {
       if (client) client.release();
     }
@@ -108,11 +119,18 @@ app.get("/eval", async (req, res) => {
     if (status === "PASS") passed++;
 
     const duration = (performance.now() - startTime).toFixed(2);
-    results.push({ name: test.name, status, riskDetected: isRisky, shadowDbPassed: shadowPassed, durationMs: duration });
+
+    results.push({
+      name: test.name, 
+      status, 
+      riskDetected: isRisky, 
+      shadowDbPassed: shadowPassed, 
+      durationMs: duration
+    });
   }
 
   res.json({ score: (passed / testCases.length) * 100, results });
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`🚀 SERVER RUNNING ON PORT ${PORT}`));
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
