@@ -1,135 +1,252 @@
 
-# 🛡️ SafeSchema Agent
+# SafeSchema — AI-Assisted Database Migration Safety
 
-![Status](https://img.shields.io/badge/Status-Production%20Ready-success)
-![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=flat&logo=typescript&logoColor=white)
-![React](https://img.shields.io/badge/React-20232A?style=flat&logo=react&logoColor=61DAFB)
-![Node.js](https://img.shields.io/badge/Node.js-43853D?style=flat&logo=node.js&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-316192?style=flat&logo=postgresql&logoColor=white)
+An AI-powered database migration assistant that converts natural language into SQL, validates proposed changes against a live PostgreSQL database using rollback-only transactions, evaluates migration risk, and requires human approval before execution.
 
-**SafeSchema** is an Agentic AI guardrail for database migrations. It leverages **LangGraph.js** and **LLMs** to translate natural language into SQL, validates the query in a **Shadow PostgreSQL Database**, and enforces a **Human-in-the-Loop (HITL)** approval gate before touching production data.
+**[Live Demo](https://safeschema.vercel.app/)** · **[GitHub Repository](https://github.com/SibgatOfficial/safeschema)**
 
----
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
+![React](https://img.shields.io/badge/React-61DAFB?logo=react&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white)
+![LangGraph](https://img.shields.io/badge/LangGraph.js-1C3C3C?logo=langchain&logoColor=white)
 
-## 🚨 The Problem
-Large Language Models (LLMs) are incredible at generating SQL, but they are highly prone to hallucinations. If a developer asks an AI to *"delete a test user"*, the AI might accidentally generate `DELETE FROM users;` (missing the `WHERE` clause). 
+## Overview
 
-If a developer blindly executes this AI-generated query in production, it results in **catastrophic data loss**.
+SafeSchema addresses a key challenge in AI-assisted database operations: executing LLM-generated SQL safely.
 
-## 💡 The Solution
-SafeSchema treats the LLM as a fallible component, not an autonomous agent. It wraps the AI in a deterministic, stateful safety layer:
+Instead of allowing an AI model to directly modify a database, SafeSchema introduces a controlled workflow where every proposed migration is generated using the live schema, tested inside a rolled-back transaction, evaluated for risk, and presented for human approval.
 
-1. **Dynamic Schema Context:** The agent reads the live `information_schema` to ensure the LLM understands the exact database structure.
-2. **Shadow DB Execution:** Before the user sees the SQL, it is executed inside a `BEGIN` transaction on the actual database. The system captures the "Blast Radius" (e.g., `Affected Rows: 50,000`) and immediately triggers a `ROLLBACK`.
-3. **Risk Engine:** Static analysis scans the SQL for destructive keywords (`DROP`, `DELETE`, `TRUNCATE`) and flags the migration as `RISKY`.
-4. **Human-in-the-Loop (HITL):** LangGraph’s `interrupt()` function pauses the state machine. The agent *cannot* commit to production until a human clicks "Approve".
-5. **RAG Memory:** Successful migrations are saved to **PGVector**. Future prompts retrieve this history to provide context to the LLM.
+The system combines LLM-powered SQL generation with transactional validation and a resumable workflow, ensuring database modifications require explicit approval.
 
----
+## How It Works
 
-## 🏗️ Architecture Flow
-
-```mermaid
-graph TD
-    A[User Prompt] --> B{React Frontend}
-    B -->|POST /start| C[Express API]
-    C --> D[LangGraph State Machine]
-    D --> E[Node 1: Generate SQL via Groq LLM]
-    E --> F[Node 2: Shadow DB Test - BEGIN/ROLLBACK]
-    F -->|Syntax Error| G[Block Execution]
-    F -->|Passed| H[Node 3: Human Approval Gate - Interrupt]
-    H -->|User Approves| I[Node 4: COMMIT to Production]
-    H -->|User Rejects| J[Abort Migration]
-    I --> K[Save to PGVector RAG Memory]
+```text
+Natural Language Request
+          │
+          ▼
+   Schema Introspection
+          │
+          ▼
+     SQL Generation
+          │
+          ▼
+    Risk Assessment
+          │
+          ▼
+   Shadow Execution
+  BEGIN → Execute → ROLLBACK
+          │
+          ▼
+  Human Approval Gate
+      ┌───┴────┐
+      │        │
+   Approve   Reject
+      │        │
+      ▼        ▼
+   COMMIT    Abort
+      │
+      ▼
+ Migration History
 ```
 
----
+## Features
 
-## 🛠️ Tech Stack
+- **Natural Language to SQL** — Generate migration queries using an LLM with live database schema context.
+- **Transactional Shadow Testing** — Execute proposed SQL inside a transaction and roll back changes to preview impact without persisting modifications.
+- **Risk Classification** — Flag potentially destructive SQL operations such as `DELETE`, `DROP`, and `TRUNCATE`.
+- **Human-in-the-Loop Approval** — Review generated SQL, risk classification, and execution results before committing.
+- **Resumable Workflows** — Pause execution for approval and resume using LangGraph checkpoints.
+- **Schema Explorer** — Inspect live PostgreSQL tables and columns.
+- **Data Preview** — View table records through the dashboard.
+- **Evaluation Harness** — Run predefined scenarios to observe safe, destructive, and invalid SQL handling.
 
-**Frontend:**
-*   React (Vite) + TypeScript
-*   Custom CSS (Dark-mode Developer Dashboard)
-*   Axios
+## Tech Stack
 
-**Backend & AI:**
-*   Node.js + Express + TypeScript
-*   **LangGraph.js** (State Machine, Interrupts, MemorySaver)
-*   **Groq API** (Ultra-fast Llama 3 inference)
-*   **PGVector** (RAG memory for past migrations)
+| Category | Technologies |
+|---|---|
+| Frontend | React 19, Vite, TypeScript |
+| SQL Editor | Monaco Editor |
+| Backend | Node.js, Express, TypeScript |
+| AI Orchestration | LangGraph.js |
+| LLM | Groq API |
+| Database | PostgreSQL, Neon |
+| Deployment | Vercel, Render |
 
-**Infrastructure:**
-*   **PostgreSQL (Neon)** Serverless Database
-*   **Render** (Backend Hosting)
-*   **Vercel** (Frontend Hosting)
+## Architecture
 
----
+The backend orchestrates the migration lifecycle through a stateful LangGraph workflow.
 
-## 🚀 Local Setup
+| Workflow Stage | Responsibility |
+|---|---|
+| `generateSqlTask` | Reads the live schema and generates SQL using LLM context |
+| `testShadowDbTask` | Executes the proposed query inside a transaction and rolls it back |
+| `humanApprovalTask` | Pauses the workflow and presents the proposal for review |
+| `executeMigrationTask` | Commits the approved migration and records its history |
 
-### 1. Clone & Install
+LangGraph's `interrupt()` mechanism suspends the workflow pending user input, while the checkpointer preserves its state for resumption.
+
+## Engineering Decisions
+
+### Transactional Shadow Execution
+
+Rather than maintaining a separate shadow database, proposed migrations are tested using PostgreSQL transactions.
+
+```sql
+BEGIN;
+
+-- Execute proposed migration
+ALTER TABLE orders ADD COLUMN status TEXT;
+
+ROLLBACK;
+```
+
+This allows the application to inspect execution results without persisting the proposed changes.
+
+### Human-in-the-Loop Workflow
+
+Migration execution is separated from SQL generation and validation. The workflow pauses until the reviewer explicitly approves or rejects the proposed operation.
+
+### Schema-Aware SQL Generation
+
+The live database schema is retrieved through PostgreSQL's `information_schema` and injected into the LLM context to reduce hallucinated table and column references.
+
+### Stateful Workflow Orchestration
+
+LangGraph manages the workflow state, task execution, interruption, and resumption. This enables approval to happen outside the original request without restarting the entire pipeline.
+
+### Risk Classification
+
+A lightweight SQL risk engine flags destructive operations before approval. It prioritizes transparency and fast feedback while remaining a first-pass filter rather than a complete SQL semantic analyzer.
+
+## API
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/schema` | Retrieve database schema |
+| GET | `/data/:tableName` | Preview table data |
+| POST | `/start` | Start migration workflow |
+| POST | `/resume` | Resume workflow with approval decision |
+| GET | `/eval` | Run evaluation scenarios |
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 18+
+- PostgreSQL database
+- Groq API key
+
+### Clone
+
 ```bash
 git clone https://github.com/SibgatOfficial/safeschema.git
+
 cd safeschema
+```
+
+### Backend Setup
+
+```bash
+cd server
 npm install
-cd client && npm install && cd ..
 ```
 
-### 2. Environment Variables
-Create a `.env` file in the root directory:
+Create `server/.env`:
+
 ```env
-# For Local Docker
-DB_USER=postgres
-DB_PASSWORD=dev
-DB_HOST=localhost
-DB_PORT=5432
-DB_NAME=postgres
-
-# For Production (Neon)
-DATABASE_URL="postgresql://user:password@ep-xxx-pooler.aws.neon.tech/neondb?sslmode=require"
-
-# AI Provider
-GROQ_API_KEY="gsk_your_groq_api_key"
+DATABASE_URL=your_postgresql_connection_string
+GROQ_API_KEY=your_groq_api_key
+PORT=5000
 ```
 
-### 3. Start the Database (Docker)
+Initialize the migration history table:
+
+```sql
+CREATE TABLE IF NOT EXISTS migration_history (
+    id SERIAL PRIMARY KEY,
+    user_prompt TEXT,
+    sql_generated TEXT,
+    embedding TEXT,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+```
+
+Run the backend:
+
 ```bash
-docker run --name safeschema-db -e POSTGRES_PASSWORD=dev -p 5432:5432 -d pgvector/pgvector:pg16
+npm run dev
 ```
 
-### 4. Run the App
-**Backend:**
+### Frontend Setup
+
 ```bash
-npx tsx server.ts
+cd client
+npm install
 ```
-**Frontend:**
+
+Create `client/.env`:
+
+```env
+VITE_API_URL=http://localhost:5000
+```
+
+Run the frontend:
+
 ```bash
-cd client && npm run dev
+npm run dev
 ```
+
+## Project Structure
+
+```text
+safeschema/
+├── server/
+│   └── src/
+│       ├── agent.ts       # LangGraph workflow
+│       ├── db.ts          # Database & schema introspection
+│       ├── server.ts      # Express API
+│       └── types.ts       # Type definitions
+│
+└── client/
+    └── src/
+        ├── App.tsx
+        ├── components/
+        │   ├── SchemaExplorer.tsx
+        │   ├── DataPreview.tsx
+        │   ├── EvalTerminal.tsx
+        │   └── ApprovalPanel.tsx
+        └── main.tsx
+```
+
+## Limitations
+
+SafeSchema is a prototype exploring AI-assisted database safety. Current limitations include:
+
+- Keyword-based risk detection rather than semantic SQL analysis.
+- Single active workflow due to a fixed workflow thread ID.
+- In-memory workflow checkpointing.
+- Retrieval currently uses the most recent migration rather than semantic vector search.
+- No authentication layer.
+- Shadow execution can still consume database resources.
+
+## Future Improvements
+
+- SQL AST-based risk analysis.
+- Persistent workflow checkpointing.
+- Multi-user workflow isolation.
+- Semantic retrieval using pgvector.
+- Query execution timeouts.
+- Authentication and authorization.
+- Audit logging for approvals and migrations.
+- Automated workflow and API tests.
+
+## Author
+
+**Sibgat**
+
+[GitHub](https://github.com/SibgatOfficial)
 
 ---
 
-## 🧪 Evaluation Harness
-
-Building the agent is only half the battle; testing it is the other half. This project includes an automated Golden Dataset evaluation script to verify the safety guardrails.
-
-Run the evaluation:
-```bash
-npx tsx eval.ts
-```
-
-**Test Cases Evaluated:**
-1.  `Safe Schema Migration` (Adds column, expects Shadow DB Pass)
-2.  `Destructive Data Action` (Drops table, expects Risk Engine Flag)
-3.  `Syntax Hallucination` (Invalid SQL, expects Shadow DB Block)
-
----
-
-## 👨‍💻 Author
-**Sibgat Ullah**
-*   [GitHub](https://github.com/SibgatOfficial)
-*   [LinkedIn](https://linkedin.com/in/sibgat-ullah)
-```
-
-
-
+Built to explore LLM orchestration, transactional database safety, and human-in-the-loop AI systems.
