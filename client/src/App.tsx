@@ -2,8 +2,8 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
 import Editor from "@monaco-editor/react";
-import { Allotment } from "allotment"; // 👈 IMPORT ALLOTMENT
-import "allotment/dist/style.css";      // 👈 IMPORT ALLOTMENT CSS
+import { Allotment } from "allotment"; 
+import "allotment/dist/style.css";      
 import "./App.css";
 
 const API_URL = "http://localhost:3000"; 
