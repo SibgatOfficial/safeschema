@@ -12,8 +12,13 @@ app.use(express.json());
 
 app.get("/schema", async (req, res) => {
   try {
-    const result = await getClient().query(`SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position;`);
-    res.json({ schema: result.rows });
+       const result = await getClient().query(`
+      SELECT table_name, column_name, data_type 
+      FROM information_schema.columns 
+      WHERE table_schema = 'public' 
+      AND table_name != 'migration_history' 
+      ORDER BY table_name, ordinal_position;
+    `);   res.json({ schema: result.rows });
   } catch (error: any) { 
     res.status(500).json({ error: error.message }); 
   }
