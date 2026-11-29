@@ -10,7 +10,7 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const threadConfig = { configurable: { thread_id: "user-1" } };
+const threadConfig = { configurable: { thread_id: Date.now().toString() } };
 
 app.get("/schema", async (req, res) => {
   try {
