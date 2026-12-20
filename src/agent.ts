@@ -8,7 +8,7 @@ export type Column = {
 };
 export type Services = {
   columns: () => Promise<Column[]>;
-  apply: (raw: string) => Promise<void>;
+
   draft: (prompt: string, schema: Column[]) => Promise<string>;
 };
 export class ReviewError extends Error {}
@@ -60,6 +60,8 @@ export function makeWorkflow(service: Services) {
       } catch (e) {
         throw new ReviewError((e as Error).message);
       }
+      if (change.kind !== "column")
+        throw new ReviewError("Use the full studio for advanced reviews.");
       const columns = schema.filter((c) => c.table_name === change.table);
       if (!columns.length) throw new ReviewError("Unknown table.");
       if (columns.some((c) => c.column_name === change.column))
@@ -67,15 +69,14 @@ export function makeWorkflow(service: Services) {
       return raw;
     },
   );
-  const execute = task("applyReviewedChange", service.apply);
+
   return entrypoint(
     { name: "migration", checkpointer: new MemorySaver() },
     async (input: { prompt?: string; sql?: string }) => {
       const raw = await inspect(input);
       const approved = interrupt({ proposed_sql: raw });
       if (approved !== true) return "Rejected";
-      await execute(raw);
-      return "Applied";
+      return plan(raw).sql + ";";
     },
   );
 }

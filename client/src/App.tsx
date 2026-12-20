@@ -1,408 +1,1046 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
-  ShieldCheck,
-  Database,
-  RotateCcw,
-  ArrowRight,
+  Sparkles,
   ArrowUpRight,
-  Table2,
-  CircleCheck,
+  GitBranch,
+  Database,
+  History,
+  TableProperties,
+  BookOpen,
+  RotateCcw,
+  ChevronRight,
   FileCode2,
+  Check,
+  Copy,
+  ArrowRight,
+  X,
+  Trash2,
+  ShieldCheck,
+  Save,
+  Plus,
+  LogOut,
+  Menu,
+  LockKeyhole,
+  TriangleAlert,
+  LoaderCircle,
+  PanelLeft,
+  Plug,
+  CodeXml,
 } from "lucide-react";
-import type { Column, createDemo } from "./sandbox";
-import { evaluate, plan } from "./policy";
+import { Brand, Landscape } from "./Artwork";
+import { Schema, Modal, Result, type Review } from "./ui";
+import {
+  examples,
+  plan,
+  verify,
+  evaluate,
+  Blocked,
+  type Snapshot,
+} from "./policy";
+import { localDraft } from "./language";
+import type { createDemo } from "./sandbox";
 import "./App.css";
 
-const api = import.meta.env.VITE_REVIEW_API;
-const samples = {
-  "Add a column": "ALTER TABLE users ADD COLUMN city TEXT;",
-  "Add a flag": "ALTER TABLE teams ADD COLUMN archived BOOLEAN;",
-  "Try a blocked change": "DROP TABLE users;",
+type Entry = {
+  id: string;
+  sql: string;
+  state: string;
+  database: string;
+  time: number;
+  note: string;
 };
-let db: ReturnType<typeof createDemo> | undefined;
-const demo = () => (db ??= import("./sandbox").then((m) => m.createDemo()));
-type Review = ReturnType<typeof plan> & { id?: string; rows?: number };
+type Profile = {
+  user?: string;
+  connection?: { id: string; label: string } | null;
+  history: Entry[];
+  cloud?: boolean;
+};
+type Reply = Profile & {
+  schema: Snapshot;
+  proof: string;
+  blocked?: boolean;
+  at: number;
+  count: number | null;
+  file: string;
+  sql: string;
+};
+const pages = [
+  ["Studio", CodeXml],
+  ["Schema map", GitBranch],
+  ["History", History],
+  ["Connections", Plug],
+  ["Policy checks", ShieldCheck],
+] as const;
+let ready: ReturnType<typeof createDemo> | undefined;
+function database() {
+  return (ready ??= import("./sandbox")
+    .then((m) => m.createDemo())
+    .catch((e) => {
+      ready = undefined;
+      throw e;
+    }));
+}
+async function request(op: string, body: object = {}): Promise<Reply> {
+  const response = await fetch("/api/workspace", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-SafeSchema": "1" },
+    body: JSON.stringify({ op, ...body }),
+    signal: AbortSignal.timeout(24000),
+  });
+  if (!response.headers.get("content-type")?.includes("application/json"))
+    throw Error(
+      "Workspace service unavailable. Local drafting and previews still work.",
+    );
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || "Please retry.");
+  return data;
+}
+function download(file: string, table: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([file], { type: "text/plain" }));
+  a.download = table + "-migration.sql";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const empty: Snapshot = { columns: [], names: [] };
 export default function App() {
-  const [tab, setTab] = useState("Review");
-  const [sql, setSql] = useState(samples["Add a column"]);
-  const [cols, setCols] = useState<Column[]>([]);
-  const [pending, setPending] = useState<Review>();
-  const [history, log] = useState<string[]>([]);
-  const [results, report] = useState<ReturnType<typeof evaluate>>([]);
-  const [token, key] = useState("");
-  const [ask, setAsk] = useState("");
-  const [writes, enable] = useState(!api);
-  const [busy, setBusy] = useState(api ? "" : "Loading PostgreSQL…");
-  const [notice, say] = useState("");
-  const [error, fail] = useState("");
+  const [profile, setProfile] = useState<Profile>({ history: [] });
+  const [schema, setSchema] = useState(empty);
+  const [page, go] = useState("Studio"),
+    [dialog, show] = useState(""),
+    [menu, open] = useState(false);
+  const [prompt, ask] = useState<string>(examples[0][1]),
+    [sql, edit] = useState("");
+  const [target, setTarget] = useState("demo"),
+    demo = target === "demo";
+  const [review, setReview] = useState<Review>();
+  const [busy, wait] = useState(""),
+    [error, fail] = useState(""),
+    [notice, say] = useState("");
+  const [guest, log] = useState<Entry[]>([]),
+    [checks, setChecks] = useState<ReturnType<typeof evaluate>>([]);
+  const [warning, block] = useState(false),
+    [copied, copy] = useState(false);
+  const [loading, load] = useState(true);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const history = profile.user
+    ? [...guest, ...profile.history].sort((a, b) => b.time - a.time)
+    : guest;
+  const mentioned = new Set(
+    prompt.toLowerCase().match(/[a-z][a-z0-9_]*/g) ?? [],
+  );
+  const metadata =
+    schema.columns
+      .filter(
+        (c) =>
+          mentioned.has(c.table_name) ||
+          (c.table_name.endsWith("s") &&
+            mentioned.has(c.table_name.slice(0, -1))),
+      )
+      .map((c) =>
+        [c.table_name, c.column_name, c.data_type, c.reference || ""].join(" "),
+      )
+      .join("\n") || "No matching tables";
   useEffect(() => {
-    if (!api)
-      demo()
-        .then((d) => d.columns())
-        .then(setCols)
-        .catch(() => fail("PostgreSQL failed to load. Refresh to retry."))
-        .finally(() => setBusy(""));
+    let current = true;
+    database()
+      .then((db) => db.snapshot())
+      .then((s) => {
+        if (current) setSchema(s);
+      })
+      .catch(() => {
+        if (current) fail("Sandbox failed to start. Use Reset to retry.");
+      })
+      .finally(() => {
+        if (current) load(false);
+      });
+    request("session")
+      .then((v) => {
+        if (current) setProfile(v);
+      })
+      .catch(() => {
+        if (current) say("Offline workspace · sample data only");
+      });
+    return () => {
+      current = false;
+    };
   }, []);
-  async function request(path: string, body?: object) {
-    const response = await fetch(api + path, {
-      method: body ? "POST" : "GET",
-      headers: {
-        Authorization: "Bearer " + token,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(35000),
-    });
-    const result = await response.json();
-    if (!response.ok)
-      throw Error(result.error || "Review failed. Check your connection.");
-    return result;
+  function clear() {
+    say("");
+    fail("");
+    block(false);
+    copy(false);
   }
-  async function refresh() {
-    if (!api) return setCols(await (await demo()).columns());
-    const data = await request("/schema");
-    setCols(data.schema);
-    enable(data.writes);
+  function invalidate() {
+    clear();
+    setReview(undefined);
   }
-  function record(line: string) {
+  function change(text: string) {
+    invalidate();
+    edit(text);
+  }
+  function navigate(p: string) {
+    clear();
+    open(false);
+    go(p);
+  }
+  function modal(d: string) {
+    clear();
+    open(false);
+    show(d);
+  }
+  function record(state: string, note: string) {
     log((h) =>
-      [new Date().toLocaleTimeString() + "   " + line, ...h].slice(0, 60),
+      [
+        {
+          id: crypto.randomUUID(),
+          state,
+          note,
+          time: Date.now(),
+          sql,
+          database: "Sample database",
+        },
+        ...h,
+      ].slice(0, 60),
     );
   }
-  function change(value: string) {
-    setSql(value);
-    setPending(undefined);
-    fail("");
-    say("");
-  }
-  async function run(message: string, task: () => Promise<void>) {
-    setBusy(message);
-    fail("");
-    say("");
-    setPending(undefined);
+  async function work(message: string, fn: () => Promise<void>) {
+    if (busy) return;
+    clear();
+    wait(message);
     try {
-      await task();
+      await fn();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Review failed";
-      fail(msg);
-      record(msg);
+      block(e instanceof Blocked);
+      fail(e instanceof Error ? e.message : "Please try again.");
     } finally {
-      setBusy("");
+      wait("");
     }
   }
-  function preview(ai = false) {
-    return run(ai ? "Drafting SQL…" : "Checking change…", async () => {
-      let review: Review;
-      if (api) {
-        const data = await request("/start", ai ? { prompt: ask } : { sql });
-        const source = data.interrupt.proposed_sql;
-        review = { ...plan(source), id: data.thread_id };
-        setSql(source);
-      } else review = await (await demo()).preview(sql);
-      setPending(review);
-      record("Previewed   " + review.sql);
+  function switchTo(id: string, s: Snapshot) {
+    setTarget(id);
+    setSchema(s);
+    setReview(undefined);
+    edit("");
+    ask(id === "demo" ? examples[0][1] : "");
+    go("Studio");
+    show("");
+    open(false);
+  }
+  async function sample(reset = false) {
+    const db = await database();
+    if (reset) await db.reset();
+    switchTo("demo", await db.snapshot());
+  }
+  function choose(value: string) {
+    invalidate();
+    ask(value);
+  }
+  function example(value: string) {
+    choose(value);
+    edit("");
+    return draft(false, value);
+  }
+  function draft(cloud = false, requestText = prompt) {
+    return work("Drafting SQL", async () => {
+      setReview(undefined);
+      if (cloud) show("");
+      const raw = cloud
+        ? (await request("draft", { prompt, metadata, consent: true })).sql
+        : localDraft(requestText, schema.columns);
+      const c = plan(raw);
+      edit(raw);
+      verify(c, schema);
+      say(
+        (cloud ? "Groq" : "Local assistant") +
+          " drafted a change. Review it before continuing.",
+      );
+      requestAnimationFrame(() =>
+        editor.current?.focus({ preventScroll: false }),
+      );
     });
   }
-  function decide(approved: boolean) {
-    if (pending)
-      void run("Saving decision…", async () => {
-        if (api) await request("/resume", { thread_id: pending.id, approved });
-        else await (await demo()).decide(sql, approved);
-        const result = approved
-          ? "Added " + pending.table + "." + pending.column
-          : "Rejected. No changes made.";
-        record(result + "   " + pending.sql);
-        say(result);
-        if (approved) await refresh();
-      });
+  function act(action: string) {
+    return work(
+      (
+        {
+          review: "Checking change",
+          apply: "Applying to sandbox",
+          check: "Counting conflicts",
+          export: "Preparing SQL",
+          save: "Saving draft",
+          reject: "Rejecting",
+        } as Record<string, string>
+      )[action],
+      async () => {
+        const args = { target, sql };
+        if (action === "save") {
+          if (!profile.user) return modal("Sign in");
+          setProfile(await request("save", args));
+          say("Draft saved to history.");
+          return;
+        }
+        if (action === "review" || action === "check") {
+          if (action === "review") setReview(undefined);
+          else if (review?.count != null)
+            setReview({
+              change: review.change,
+              blocked: review.blocked || !!review.count,
+            });
+          const c = plan(sql);
+          if (demo) {
+            const result = await (await database()).preview(sql);
+            if (!("rows" in result)) {
+              setReview({
+                change: result,
+                count: result.conflicts,
+                blocked: true,
+              });
+              record("Blocked", "Sample data conflicts");
+              return;
+            }
+            setReview({ change: result, rows: result.rows });
+            record("Reviewed", "Dry run passed");
+          } else {
+            const data = await request(action, {
+              ...args,
+              confirm: action === "check",
+            });
+            setProfile(data);
+            setSchema(data.schema);
+            setReview({
+              change: c,
+              proof: data.proof,
+              at: data.at,
+              count: data.count,
+              blocked: data.blocked,
+            });
+          }
+          return;
+        }
+        if (!review) return;
+        if (review.blocked || review.count) {
+          if (action === "reject") {
+            setReview(undefined);
+            say("Review closed. No change made.");
+          }
+          return;
+        }
+        if (action === "export") {
+          const result = await request(demo ? "sampleExport" : "export", {
+            ...args,
+            proof: review.proof,
+            count: review.count,
+            at: review.at,
+          });
+          download(result.file, review.change.table);
+          if (!demo) setProfile(result);
+          else record("Exported", "Sample SQL");
+          say("SQL file prepared. No connected database was changed.");
+          return;
+        }
+        if (demo) {
+          const db = await database();
+          await db.decide(sql, action === "apply");
+          setSchema(await db.snapshot());
+          record(
+            action === "apply" ? "Applied" : "Rejected",
+            "Sample database only",
+          );
+        }
+        setReview(undefined);
+        say(
+          action === "apply"
+            ? "Applied to sample tables in this tab."
+            : "Review closed. No change made.",
+        );
+      },
+    );
   }
-  const tables = [...new Set(cols.map((col) => col.table_name))];
+  function submit(form: HTMLFormElement) {
+    const data = Object.fromEntries(new FormData(form));
+    const connect = dialog === "Connect PostgreSQL";
+    void work(connect ? "Verifying access" : "Opening workspace", async () => {
+      const result = await request(
+        connect ? "connect" : dialog === "Sign in" ? "login" : "register",
+        data,
+      );
+      setProfile(result);
+      if (connect) switchTo(result.connection!.id, result.schema);
+      show("");
+      say(
+        connect
+          ? "Read-only connection verified."
+          : "Signed in as " + result.user + ".",
+      );
+    });
+  }
+  const disabled = !!busy || loading;
+  const dbName = demo
+    ? "Sample database"
+    : profile.connection?.label.split(" · ")[0];
+  const alerts = (
+    <div aria-live="polite">
+      {error && (
+        <div role="alert" className="alert">
+          <TriangleAlert />
+          <div>
+            {warning && <strong>Blocked by policy</strong>}
+            {error}
+          </div>
+        </div>
+      )}
+      {notice && (
+        <div className="success">
+          <Check />
+          {notice}
+        </div>
+      )}
+      {busy && (
+        <div className="working">
+          <LoaderCircle />
+          {busy}…
+        </div>
+      )}
+    </div>
+  );
   return (
-    <>
+    <div className="app">
       <header>
-        <div className="shell bar">
-          <strong>
-            <ShieldCheck />
-            SafeSchema
-          </strong>
-          <nav>
-            {["Review", "Checks", "History"].map((t) => (
-              <button
-                key={t}
-                aria-pressed={t === tab}
-                onClick={() => setTab(t)}
-              >
-                {t}
-              </button>
-            ))}
-          </nav>
+        <button
+          className="ghost mobile"
+          aria-label="Toggle navigation"
+          onClick={() => open(!menu)}
+        >
+          {menu ? <X /> : <Menu />}
+        </button>
+        <Brand />
+        <span className="crumb">
+          <ChevronRight />
+          {profile.user ? profile.user + "’s workspace" : "Personal workspace"}
+        </span>
+        <div className="right">
+          <button className="ghost docs" onClick={() => modal("Quick guide")}>
+            <BookOpen />
+            Guide
+          </button>
+          {profile.user ? (
+            <button
+              title="Sign out"
+              aria-label={"Sign out of " + profile.user}
+              disabled={disabled}
+              onClick={() =>
+                work("Signing out", async () => {
+                  setProfile(await request("logout"));
+                  log([]);
+                  await sample(true);
+                })
+              }
+            >
+              {profile.user}
+              <LogOut />
+            </button>
+          ) : (
+            <button className="dark" onClick={() => modal("Sign in")}>
+              Sign in <ArrowUpRight />
+            </button>
+          )}
+        </div>
+      </header>
+      <aside className={menu ? "open" : ""}>
+        <button
+          className="dbpicker"
+          disabled={disabled}
+          onClick={() => navigate("Connections")}
+        >
+          <span>
+            <Database />
+          </span>
+          <div>
+            <b>{dbName}</b>
+            <small>
+              {demo ? "PostgreSQL · Sandbox" : "PostgreSQL · Read only"}
+            </small>
+          </div>
+          <ChevronRight />
+        </button>
+        <small className="cap">Workspace</small>
+        <nav>
+          {pages.map(([title, Icon]) => (
+            <button
+              key={title}
+              disabled={!!busy}
+              aria-current={page === title ? "page" : undefined}
+              onClick={() => navigate(title)}
+            >
+              <Icon />
+              {title}
+              {title === "History" && history.length > 0 && (
+                <small>{history.length}</small>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebottom">
+          <div className="privacy">
+            <LockKeyhole />
+            <b>{demo ? "Private sandbox" : "Read-only mode"}</b>
+            <p>
+              {demo
+                ? "Sample changes stay in this tab and reset on refresh."
+                : "Export SQL for your own deployment process."}
+            </p>
+          </div>
           <a
             href="https://github.com/SibgatOfficial/safeschema"
             target="_blank"
             rel="noreferrer"
           >
-            GitHub <ArrowUpRight />
+            <CodeXml />
+            Source code
+            <ArrowUpRight />
           </a>
         </div>
-      </header>
-      <main className="shell">
-        <section className="hero">
-          <small>{api ? "Private connection" : "PostgreSQL sandbox"}</small>
-          <h1>Migration review</h1>
-          <p>
-            {api
-              ? "Check a proposed column against your database schema."
-              : "Test a change in your browser. Refresh to restore the sample tables."}
-          </p>
-          <svg viewBox="0 0 340 180" fill="none" aria-hidden="true">
-            {[0, 1, 2, 3].map((i) => (
-              <path
-                key={i}
-                transform={`translate(0 ${i * 26})`}
-                d="M0 84 146 7 Q160 0 174 7 L340 94"
-                stroke="#91c4ff"
-                opacity=".28"
-              />
-            ))}
-            {[64, 32, 0].map((i) => (
-              <g key={i} transform={`translate(0 ${i})`}>
-                <path d="M77 51v16l86 43 85-43V51" fill="#638bfa" />
-                <path
-                  d="m77 51 86-43 85 43-85 43z"
-                  fill={i ? "#b6cbff" : "#f2f6ff"}
-                />
-                <path d="M163 94v16l85-43V51" fill="#365dd6" />
-              </g>
-            ))}
-            <path
-              d="M237 62q25 16 49 16v28q0 36-49 59-48-23-48-59V78q24 0 48-16Z"
-              fill="#55e5ce"
-              stroke="#dcfff8"
-              strokeWidth="4"
-            />
-            <path
-              d="m217 111 14 13 27-29"
-              stroke="#153569"
-              strokeWidth="9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </section>
-
-        {tab === "Review" ? (
-          <div className="layout">
-            <aside className="panel">
-              <div className="row">
-                <h2>
-                  <Database />
-                  Schema
-                </h2>
-                <button
-                  aria-label={api ? "Refresh schema" : "Reset sandbox"}
-                  title={api ? "Refresh schema" : "Reset sandbox"}
-                  disabled={!!busy}
-                  onClick={() =>
-                    run("Refreshing…", async () => {
-                      if (!api) {
-                        await (await demo()).reset();
-                        record("Reset sample tables");
-                        say("Sample tables restored.");
-                      }
-                      await refresh();
-                    })
-                  }
-                >
-                  <RotateCcw />
-                </button>
-              </div>
-              {api && (
-                <>
-                  <input
-                    type="password"
-                    placeholder="Local token"
-                    aria-label="Local token"
-                    value={token}
-                    disabled={!!busy}
-                    onChange={(e) => {
-                      key(e.target.value);
-                      setCols([]);
-                      setPending(undefined);
-                      enable(false);
-                    }}
-                  />
-                  <button
-                    disabled={!!busy || !token}
-                    onClick={() => run("Connecting…", refresh)}
-                  >
-                    Connect
-                  </button>
-                </>
-              )}
-              {!tables.length && <p>{busy || "No tables loaded."}</p>}
-              {tables.map((table) => (
-                <section key={table}>
-                  <h3>
-                    <Table2 />
-                    {table}
-                  </h3>
-                  {cols
-                    .filter((c) => c.table_name === table)
-                    .map((c) => (
-                      <div key={c.column_name} className="column">
-                        {c.column_name}
-                        <code>{c.data_type}</code>
-                      </div>
-                    ))}
-                  {pending?.table === table && (
-                    <div className="column addition">
-                      + {pending.column}
-                      <code>{pending.type}</code>
-                    </div>
-                  )}
-                </section>
-              ))}
-            </aside>
-            <section className="panel editor">
-              <h2>
-                <FileCode2 />
-                Proposed change
-              </h2>
-              {api && (
-                <div className="buttons">
-                  <input
-                    placeholder="Describe a new column for Groq"
-                    aria-label="Request"
-                    disabled={!!busy}
-                    value={ask}
-                    onChange={(e) => {
-                      setAsk(e.target.value);
-                      setPending(undefined);
-                    }}
-                  />
-                  <button
-                    onClick={() => preview(true)}
-                    disabled={!ask.trim() || !!busy || !cols.length}
-                  >
-                    Draft with AI
-                  </button>
+      </aside>
+      <main>
+        <div className="wrap">
+          {page === "Studio" ? (
+            <>
+              <section className="banner">
+                <Landscape />
+                <div className="headline">
+                  <span className="cap">
+                    <i />
+                    {demo ? "Sandbox" : "Read only"}
+                  </span>
+                  <h1>Migration studio</h1>
+                  <p>Describe a database change and review the SQL.</p>
                 </div>
-              )}
-              <p>
-                Try adding one nullable column. Changes that remove data are
-                blocked.
-              </p>
-              <div className="examples">
-                {Object.entries(samples).map(([name, v]) => (
+              </section>
+              <section className="composer card">
+                <label htmlFor="prompt">
+                  <Sparkles />
+                  Describe your change
+                </label>
+                <textarea
+                  disabled={disabled}
+                  id="prompt"
+                  value={prompt}
+                  maxLength={600}
+                  placeholder="Add an optional city column to users…"
+                  onChange={(e) => choose(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Enter" &&
+                      (e.ctrlKey || e.metaKey) &&
+                      prompt.trim()
+                    )
+                      void draft();
+                  }}
+                />
+                <div className="row">
                   <button
-                    disabled={!!busy}
-                    key={name}
-                    onClick={() => change(v)}
+                    className="ghost engine"
+                    onClick={() => modal("Quick guide")}
                   >
-                    {name}
+                    <span className="dot" />
+                    Local assistant
+                  </button>
+                  <div className="right">
+                    {profile.cloud && (
+                      <button
+                        disabled={disabled || !prompt.trim()}
+                        onClick={() => modal("Cloud draft")}
+                      >
+                        Use Groq
+                      </button>
+                    )}
+                    <button
+                      disabled={disabled || !prompt.trim()}
+                      className="primary"
+                      onClick={() => draft()}
+                    >
+                      <Sparkles />
+                      Draft SQL
+                    </button>
+                  </div>
+                </div>
+              </section>
+              <div className="examples">
+                <span>Try</span>
+                {examples.slice(0, 4).map(([title, value]) => (
+                  <button
+                    disabled={disabled}
+                    key={title}
+                    onClick={() => example(value)}
+                  >
+                    {title}
                   </button>
                 ))}
-              </div>
-              <div className="source">
-                <label htmlFor="query">migration.sql</label>
-                <textarea
-                  id="query"
-                  disabled={!!busy}
-                  spellCheck={false}
-                  value={sql}
-                  onChange={(e) => change(e.target.value)}
-                />
-              </div>
-              <div aria-live="polite">
-                {error && (
-                  <p role="alert" className="error">
-                    {error}
-                  </p>
+                <button
+                  className="danger"
+                  disabled={disabled}
+                  onClick={() => example(examples[6][1])}
+                >
+                  Test guard
+                </button>
+                {demo && (
+                  <button
+                    disabled={disabled}
+                    onClick={() => example("Make orders.status unique")}
+                  >
+                    Try duplicates
+                  </button>
                 )}
-                {notice && <p className="notice">{notice}</p>}
               </div>
-              {pending ? (
-                <>
-                  <div className="preview">
-                    <h3>
-                      <CircleCheck />
-                      {api ? "Schema checks passed" : "Dry run passed"}
-                    </h3>
-                    <code>{pending.sql}</code>
-                    <p>
-                      {api
-                        ? "Only table and column metadata were checked."
-                        : `Preview rolled back. The new column will be NULL for ${pending.rows} existing rows.`}{" "}
-                      {!writes && "Writes disabled."}
-                    </p>
+              {!dialog && alerts}
+              <div className="panes">
+                <section className="card editor">
+                  <div className="row">
+                    <h2>
+                      <FileCode2 />
+                      SQL editor
+                    </h2>
+                    <div className="right">
+                      <button
+                        className="ghost"
+                        disabled={disabled || !sql}
+                        onClick={() => act("save")}
+                        title="Save draft"
+                      >
+                        <Save />
+                        Save
+                      </button>
+                      <button
+                        className="ghost"
+                        disabled={
+                          !review ||
+                          review.blocked ||
+                          !!review.count ||
+                          (!demo && !review.proof) ||
+                          disabled
+                        }
+                        aria-label="Copy reviewed SQL"
+                        title="Copy reviewed SQL"
+                        onClick={() =>
+                          work("Copying", async () => {
+                            await navigator.clipboard.writeText(
+                              review!.change.sql + ";",
+                            );
+                            copy(true);
+                          })
+                        }
+                      >
+                        {copied ? <Check /> : <Copy />}
+                      </button>
+                    </div>
                   </div>
-                  <div className="buttons">
-                    <button onClick={() => decide(false)}>Reject</button>
+                  <div className="code">
+                    <span aria-hidden="true">
+                      {Array.from(
+                        { length: Math.max(6, sql.split("\n").length) },
+                        (_, i) => i + 1,
+                      ).join("\n")}
+                    </span>
+                    <textarea
+                      aria-label="SQL editor"
+                      ref={editor}
+                      spellCheck={false}
+                      disabled={!!busy}
+                      maxLength={4000}
+                      placeholder="Draft a change above or write SQL here…"
+                      value={sql}
+                      onChange={(e) => change(e.target.value)}
+                    />
+                  </div>
+                  <div className="row foot">
+                    <small>PostgreSQL · public</small>
                     <button
                       className="primary"
-                      disabled={!writes}
-                      onClick={() => decide(true)}
+                      disabled={!sql.trim() || disabled}
+                      onClick={() => act("review")}
                     >
-                      {api ? "Apply to database" : "Apply to sandbox"}{" "}
+                      Review SQL
                       <ArrowRight />
                     </button>
                   </div>
-                </>
-              ) : (
-                <div className="buttons">
+                  {review && (
+                    <Result
+                      review={review}
+                      demo={demo}
+                      act={act}
+                      busy={!!busy}
+                    />
+                  )}
+                </section>
+                <div>
+                  {loading ? (
+                    <div className="card">Loading PostgreSQL…</div>
+                  ) : (
+                    <Schema schema={schema} review={review} />
+                  )}
+                  <div className="row subtle">
+                    <button
+                      disabled={disabled}
+                      className="ghost"
+                      onClick={() => navigate("Schema map")}
+                    >
+                      <TableProperties />
+                      Schema map
+                    </button>
+                    {demo && (
+                      <button
+                        className="ghost"
+                        disabled={disabled}
+                        onClick={() => modal("Reset sandbox")}
+                      >
+                        <RotateCcw />
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="pageTitle">
+                <h1>{page}</h1>
+                <button disabled={disabled} onClick={() => navigate("Studio")}>
+                  <PanelLeft />
+                  Studio
+                </button>
+              </div>
+              {!dialog && alerts}
+
+              {page === "Schema map" && <Schema schema={schema} expanded />}
+              {page === "History" && (
+                <section className="card">
+                  <h2>Migration history</h2>
+                  <p>
+                    {profile.user
+                      ? "Saved drafts and connected reviews belong to your account. Sample runs last for this session."
+                      : "Showing changes from this tab. Sign in to save drafts across sessions."}
+                  </p>
+                  {!history.length && (
+                    <button onClick={() => navigate("Studio")}>
+                      Draft your first migration
+                      <ArrowRight />
+                    </button>
+                  )}
+                  {history.map((entry) => (
+                    <article key={entry.id}>
+                      <div className="row">
+                        <b>
+                          {entry.state} · {entry.note}
+                        </b>
+                        <small>{new Date(entry.time).toLocaleString()}</small>
+                      </div>
+                      <p>{entry.database}</p>
+                      <pre>{entry.sql}</pre>
+                      <div className="actions">
+                        <button
+                          disabled={disabled}
+                          onClick={() => {
+                            change(entry.sql);
+                            ask("");
+                            navigate("Studio");
+                            say(
+                              "Draft reopened for " +
+                                dbName +
+                                ". Review again before export.",
+                            );
+                          }}
+                        >
+                          Open in editor
+                        </button>
+                        <button
+                          disabled={disabled}
+                          aria-label="Delete entry"
+                          onClick={() =>
+                            work("Deleting", async () => {
+                              if (guest.some((x) => x.id === entry.id))
+                                log(guest.filter((x) => x.id !== entry.id));
+                              else
+                                setProfile(
+                                  await request("delete", { id: entry.id }),
+                                );
+                            })
+                          }
+                        >
+                          <Trash2 />
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </section>
+              )}
+              {page === "Connections" && (
+                <section className="card">
+                  <h2>
+                    <Database />
+                    PostgreSQL connections
+                  </h2>
+                  <p>
+                    The sandbox runs locally. Connect one read-only database to
+                    review your own public tables and export SQL.
+                  </p>
+                  <article className="row">
+                    <div>
+                      <b>Sample database</b>
+                      <p>Temporary · in browser</p>
+                    </div>
+                    <button
+                      disabled={disabled}
+                      onClick={() => work("Opening", () => sample())}
+                    >
+                      {demo ? "Return to sample" : "Use sample"}
+                    </button>
+                  </article>
+                  {profile.connection ? (
+                    <article>
+                      <b>{profile.connection.label}</b>
+                      <p>Encrypted connection · read only</p>
+                      <div className="actions">
+                        <button
+                          disabled={disabled}
+                          onClick={() => modal("Disconnect database")}
+                        >
+                          Disconnect
+                        </button>
+                        <button
+                          className="primary"
+                          disabled={disabled}
+                          onClick={() =>
+                            work("Checking schema", async () => {
+                              const id = profile.connection!.id;
+                              switchTo(
+                                id,
+                                (await request("schema", { target: id }))
+                                  .schema,
+                              );
+                            })
+                          }
+                        >
+                          Open database
+                        </button>
+                      </div>
+                    </article>
+                  ) : (
+                    <button
+                      className="primary"
+                      disabled={disabled}
+                      onClick={() =>
+                        modal(profile.user ? "Connect PostgreSQL" : "Sign in")
+                      }
+                    >
+                      <Plus />
+                      {profile.user
+                        ? "Connect PostgreSQL"
+                        : "Sign in to connect"}
+                    </button>
+                  )}
+                </section>
+              )}
+              {page === "Policy checks" && (
+                <section className="card">
+                  <h2>SQL policy tests</h2>
+                  <p>
+                    Check nine fixed examples against the SQL rules without
+                    running a migration.
+                  </p>
                   <button
                     className="primary"
-                    disabled={!sql.trim() || !!busy || !cols.length}
-                    onClick={() => preview()}
+                    onClick={() => setChecks(evaluate())}
                   >
-                    {busy || "Preview change"}
-                    <ArrowRight />
+                    Run checks
                   </button>
-                </div>
+                  {checks.length > 0 && (
+                    <h3>
+                      {checks.filter((c) => c.passed).length} of {checks.length}{" "}
+                      passed
+                    </h3>
+                  )}
+                  {checks.map((c) => (
+                    <article key={c.name}>
+                      <b>
+                        {c.passed ? "Pass" : "Fail"} · {c.name} ·{" "}
+                        {c.allowed ? "Allowed" : "Blocked"}
+                      </b>
+                      <pre>{c.sql}</pre>
+                    </article>
+                  ))}
+                </section>
               )}
-            </section>
-          </div>
-        ) : tab === "Checks" ? (
-          <section className="panel">
-            <h2>Policy checks</h2>
-            <p>
-              Run six examples through the SQL rules without changing the
-              database.
-            </p>
-            <button className="primary" onClick={() => report(evaluate())}>
-              Run checks
-            </button>
-            {!!results.length && (
-              <h3>
-                {results.filter((c) => c.passed).length} of {results.length}{" "}
-                passed
-              </h3>
-            )}
-            {results.map((c) => (
-              <div className="event" key={c.name}>
-                <b>
-                  {c.passed ? "Pass" : "Fail"} · {c.name}
-                </b>{" "}
-                · {c.allowed ? "Allowed" : "Blocked"}
-                <br />
-                <code>{c.sql}</code>
-              </div>
-            ))}
-          </section>
-        ) : (
-          <section className="panel">
-            <h2>Session history</h2>
-            <p>Last 60 actions in this tab. Refreshing clears this list.</p>
-            {history.length
-              ? history.map((line, i) => (
-                  <div className="event" key={i}>
-                    <code>{line}</code>
-                  </div>
-                ))
-              : "Preview a change to start the log."}
-          </section>
-        )}
+            </>
+          )}
+        </div>
       </main>
-    </>
+      {dialog && (
+        <Modal busy={!!busy} title={dialog} close={() => modal("")}>
+          {alerts}
+          {["Sign in", "Create account", "Connect PostgreSQL"].includes(
+            dialog,
+          ) && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submit(e.currentTarget);
+              }}
+            >
+              {dialog === "Connect PostgreSQL" ? (
+                <>
+                  <p>
+                    Use a dedicated read-only role on Neon or Supabase, port
+                    5432. The server verifies TLS and encrypts the saved
+                    connection. Disconnect to remove it.
+                  </p>
+                  <label>
+                    PostgreSQL URL
+                    <input
+                      required
+                      type="password"
+                      name="url"
+                      autoComplete="off"
+                      placeholder="postgresql://reader:…@host:5432/database"
+                    />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <p>
+                    {dialog === "Sign in"
+                      ? "Access your private drafts and database connection."
+                      : "Choose a unique username and save your password. Email recovery is unavailable."}
+                  </p>
+                  <label>
+                    Username
+                    <input
+                      autoComplete="username"
+                      required
+                      name="user"
+                      minLength={3}
+                      maxLength={30}
+                      placeholder="e.g. ada_dev"
+                    />
+                  </label>
+                  <label>
+                    Password
+                    <input
+                      required
+                      name="password"
+                      type="password"
+                      autoComplete={
+                        dialog === "Sign in"
+                          ? "current-password"
+                          : "new-password"
+                      }
+                      minLength={12}
+                      maxLength={128}
+                      placeholder="At least 12 characters"
+                    />
+                  </label>
+                </>
+              )}
+              <button className="primary" disabled={!!busy}>
+                {dialog}
+                <ArrowRight />
+              </button>
+              {dialog !== "Connect PostgreSQL" && (
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={!!busy}
+                  onClick={() =>
+                    modal(dialog === "Sign in" ? "Create account" : "Sign in")
+                  }
+                >
+                  {dialog === "Sign in" ? "Create account" : "Back to sign in"}
+                </button>
+              )}
+            </form>
+          )}
+          {dialog === "Quick guide" && (
+            <>
+              <p>
+                The local assistant uses a small classifier to identify the
+                action and rules to build SQL. It understands the request
+                patterns below. Review the names and types before exporting.
+              </p>
+              {examples.map(([title, value, raw]) => (
+                <button
+                  key={title}
+                  className="guide"
+                  disabled={disabled}
+                  onClick={() => {
+                    show("");
+                    navigate("Studio");
+                    example(value);
+                  }}
+                >
+                  <b>{title}</b>
+                  {value}
+                  <code>{raw}</code>
+                </button>
+              ))}
+            </>
+          )}
+          {dialog === "Cloud draft" && (
+            <>
+              <p>
+                Groq will receive this request and the following public schema
+                details. Remove secrets from your request.
+              </p>
+              <pre>{prompt}</pre>
+              <pre>{metadata}</pre>
+              <button
+                className="primary"
+                disabled={disabled || metadata.length > 3200}
+                onClick={() => draft(true)}
+              >
+                Send to Groq
+              </button>
+              {metadata.length > 3200 && (
+                <p>Schema too large. Use local drafting.</p>
+              )}
+            </>
+          )}
+          {dialog === "Reset sandbox" && (
+            <>
+              <p>
+                Restore the sample tables and clear the editor. Saved drafts
+                stay in history.
+              </p>
+              <button
+                className="primary"
+                disabled={disabled}
+                onClick={() => work("Resetting", () => sample(true))}
+              >
+                Reset sample tables
+              </button>
+            </>
+          )}
+          {dialog === "Disconnect database" && (
+            <>
+              <p>
+                Remove the saved connection and return to the sample database.
+                Your migration history will stay available.
+              </p>
+              <button
+                disabled={disabled}
+                onClick={() =>
+                  work("Disconnecting", async () => {
+                    setProfile(await request("disconnect"));
+                    await sample();
+                  })
+                }
+              >
+                Remove connection
+              </button>
+            </>
+          )}
+        </Modal>
+      )}
+    </div>
   );
 }

@@ -1,91 +1,188 @@
+@import "@fontsource-variable/inter";
+@import "@fontsource/ibm-plex-mono/400.css";
 * {
   box-sizing: border-box;
 }
-body {
-  margin: 0;
-  background: #f4f6fb;
-  color: #17223e;
+:root {
   font:
-    15px/1.55 Inter,
-    "Segoe UI",
+    14px/1.5 "Inter Variable",
     Arial,
     sans-serif;
+  color: #212337;
+  background: #f8f9fc;
+  --line: #e1e3eb;
+  --muted: #686d83;
+  --accent: #6242de;
+  --tint: #f1eeff;
+  --shadow: 0 2px 5px #29325805, 0 6px 22px #25366404;
 }
+body,
 h1,
 h2,
 h3,
-p {
+p,
+pre {
   margin: 0;
+}
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+a {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: white;
+  padding: 9px 14px;
+  font-weight: 550;
+  font-size: 13px;
+  line-height: 1.4;
+  transition:
+    background 0.16s,
+    box-shadow 0.16s,
+    transform 0.16s;
+}
+button:enabled:hover,
+a:hover {
+  background: #f5f4fe;
+  border-color: #cbc7ef;
+  color: #4b32bb;
+}
+button:active:enabled {
+  transform: translateY(1px);
+}
+button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+button.ghost {
+  background: none;
+  border-color: transparent;
+  color: #60657a;
+  padding: 7px 9px;
+}
+button.primary,
+button.dark {
+  color: white;
+  background: linear-gradient(#7353ed, #603edc);
+  box-shadow:
+    inset 0 1px #ffffff30,
+    0 2px 4px #35249724;
+  border-color: #5f3adc;
+}
+button.primary:enabled:hover {
+  background: #5032c6;
+  color: white;
+  box-shadow: 0 4px 12px #4e37bd36;
+}
+button.dark {
+  background: #242637;
+  border-color: #202130;
+}
+button.dark:hover:enabled {
+  background: #393c55;
+  color: white;
+}
+button.primary:disabled {
+  background: #eeedf7;
+  color: #797694;
+  border-color: #e8e6f1;
+  box-shadow: none;
+  opacity: 1;
+}
+a {
+  text-decoration: none;
+  color: var(--muted);
+}
+p {
+  color: var(--muted);
+  margin: 10px 0 16px;
+  line-height: 1.65;
+}
+h1 {
+  font-size: clamp(28px, 3vw, 38px);
+  letter-spacing: -1.65px;
+  line-height: 1.17;
+  font-weight: 685;
 }
 h2,
 h3,
-button,
-a,
-strong {
+label {
   display: flex;
   align-items: center;
   gap: 9px;
 }
 h2 {
-  font-size: 19px;
-  letter-spacing: -0.55px;
+  font-size: 16px;
+  font-weight: 640;
+  letter-spacing: -0.4px;
 }
 h3 {
   font-size: 15px;
+  letter-spacing: -0.2px;
+  margin: 16px 0 7px;
 }
-h2 svg,
-h3 svg,
-strong svg {
-  color: #385ae4;
-}
-p {
-  color: #586683;
-  margin: 8px 0 18px;
-}
-a,
-button,
-input {
-  font: inherit;
-  color: inherit;
-  border: 1px solid #dce2ef;
-  border-radius: 9px;
-  padding: 9px 14px;
-  background: white;
-}
-a,
-button {
-  cursor: pointer;
-  font-weight: 600;
-  font-size: 14px;
-  text-decoration: none;
-  transition: background 0.16s;
-}
-button:hover,
-a:hover,
-button[aria-pressed="true"] {
-  background: #edf1ff;
-  color: #2a4ed2;
-}
-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-input {
-  width: 100%;
-  min-width: 0;
+small {
+  font-size: 12px;
+  color: var(--muted);
 }
 svg {
-  width: 18px;
-  height: 18px;
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.75;
+  flex-shrink: 0;
 }
-code,
 textarea {
-  font:
-    14px/1.7 Consolas,
-    monospace;
-  overflow-wrap: anywhere;
+  resize: vertical;
+  border: 0;
+  display: block;
+  width: 100%;
+  background: transparent;
+}
+input {
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  width: 100%;
 }
 :focus-visible {
-  outline: 3px solid #7597ff;
+  outline: 3px solid #b2a7ff;
   outline-offset: 2px;
+}
+code,
+pre,
+.code textarea,
+.code span {
+  font:
+    13px/1.85 "IBM Plex Mono",
+    monospace;
+}
+pre {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f4f5fa;
+  border: 1px solid #e5e7ef;
+  border-radius: 9px;
+  margin: 12px 0;
+  padding: 12px;
+}
+summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

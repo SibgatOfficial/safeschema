@@ -1,23 +1,64 @@
 # SafeSchema
 
-[Try the browser sandbox](https://safeschema.vercel.app) · React, TypeScript, PostgreSQL and LangGraph
+[Open the migration studio](https://safeschema.vercel.app/) · [Workspace setup](client/README.md)
 
-Review a small database migration before approving it. Start with **Add a column**, choose **Preview change**, then approve or reject. Try the destructive example to see the policy block it. **Checks** runs six rule examples. **History** is a temporary tab log.
+Draft a PostgreSQL change in plain English, inspect the proposed SQL and check what could prevent it from working. The public sandbox runs PostgreSQL in your browser. Connected databases stay read-only.
 
-### Browser demo
+## Try it in a minute
 
-Use Node 24. From `client` run `npm ci` then `npm run dev`. The demo downloads PostgreSQL WebAssembly (PGlite) on first use. It runs on fictional tables in tab memory, previews with a rolled-back transaction and resets on reload. No API, credentials or AI service is involved in the public demo.
+1. Start with **Add an optional city to users**. Click **Draft SQL**, then **Review SQL**. Compare the highlighted field with the current table. The sandbox rolls back the preview.
+2. Choose **Apply to sandbox** and find `city` in the sample schema. **Reset** restores the original tables.
+3. Choose **Try duplicates**, then **Review SQL**. Two sample orders share a status. SafeSchema reports one duplicate group and blocks the proposed unique constraint.
+4. Try **Test guard**. You can also type `DROP TABLE users;` directly in the editor. The policy blocks the change and suggests a safer approach.
 
-### Optional private development API
+## What it understands
 
-From the repository root run `npm ci`. Configure a private `.env` with `DATABASE_URL` pointing to a disposable test database and a long random `SAFESCHEMA_TOKEN` (24+ characters). Run `npm start`. The API listens on loopback, allows the local Vite origin by default and needs a bearer token. Set `VITE_REVIEW_API=http://127.0.0.1:3000` in `client/.env.local` and restart Vite. Enter your token in the local UI only. Never put secrets in VITE variables.
+| Example request | What the review covers |
+| --- | --- |
+| Create a projects table with id, name and created_at | New table, field names, supported types and simple key rules |
+| Add an optional city to users | Existing table and possible name collision |
+| Index users.name | Column and known single-column indexes |
+| Link users.team_id to teams.id | Compatible types, unique target key and missing references |
+| Make users.email unique | Existing keys and duplicate non-null values |
+| Make users.name required | Nullability and existing nulls |
 
-Manual SQL works without a model. To enable drafting set `GROQ_API_KEY` and `GROQ_MODEL` on the server. Draft with AI sends your prompt and public table and column metadata to Groq. Use only data you have permission to share.
+The local assistant uses a small Naive Bayes classifier trained on example phrases and a constrained SQL builder. It can misunderstand unfamiliar wording. Check the identifiers and inferred types. Manual SQL uses the same parser. Groq is an optional server integration that stays off until configured. Only the sample database can run the proposed migration inside SafeSchema.
 
-The private API checks metadata only. LangGraph pauses the proposal for an explicit decision. Editing requires another preview. Each review expires in ten minutes and is consumed once. The API defaults to read-only. Enable `SAFESCHEMA_ENABLE_WRITES=true` only for isolated test databases. Approval executes the rebuilt change inside a transaction with a lock timeout. Refresh the schema if the connection drops during approval.
+## Review a connected database
 
-### Scope and verification
+Create a personal account and open **Connections**. Use a dedicated reader for a Neon or Supabase PostgreSQL database. The workspace inspects visible tables in `public`. For constraints, it displays a fixed verification query. **Run this check** returns a count. No record values are returned.
 
-Only a single nullable ADD COLUMN on a simple public table is supported. Allowed types are text, integer, date, numeric, boolean and timestamptz. No backfills, defaults, constraints or arbitrary SQL. Schema drift, permissions and locks can still cause failure. This single-user prototype has no durable audit log or distributed approval store.
+- Skipping a check leaves a warning and the commented verification query in the downloaded file. If a check fails, resolve the issue or review again.
+- A known conflict blocks connected export until a fresh check succeeds for that connection and check. Resolve conflicts outside SafeSchema.
+- The server rechecks the schema and binds the review to your account, connection, SQL, result and review time. Review again after editing or after five minutes.
+- **Exported** records file preparation. Run your own staging tests and deployment process. Locks, application compatibility, permissions and data changes after review can still cause failures.
 
-Install both dependency sets and run `npm test` from the root. Tests use PGlite, an injected draft and an ephemeral Express server. No remote Postgres or Groq account needed. In `client` run `npm run lint` and `npm run build`.
+One statement per review. Simple lowercase identifiers only. Destructive changes, arbitrary queries, data updates, scripts, composite relationships and custom expressions are outside the supported grammar.
+
+## Run locally
+
+Use Node.js 24 and npm. From the repository root run
+
+```sh
+cd client
+npm ci
+npm run dev
+```
+
+Vite serves the app and workspace endpoint together. No account, hosting token or model key is needed to try the sandbox.
+
+```sh
+# From client
+npm test
+npm run lint
+npm run build
+
+# Optional legacy API checks from the repo root, after installing client dependencies
+cd ..
+npm ci
+npm test
+```
+
+The client suite uses disposable PostgreSQL databases via PGlite. It covers dry runs, edits, account isolation, stale reviews, duplicate groups, missing references, insufficient permissions, a simulated timeout, a simulated provider outage and spending limits. These tests do not establish compatibility with every hosted PostgreSQL provider.
+
+The root `server.ts` and `src/` retain the separate loopback LangGraph experiment for reviewing optional column additions. It no longer applies migrations. The deployed app uses `client/api/workspace.ts`.

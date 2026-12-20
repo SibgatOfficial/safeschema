@@ -1,0 +1,332 @@
+import { id, plan, supported, Blocked, type Column } from "./policy.ts";
+
+// Small multinomial Naive Bayes text classifier. Only action selection is learned.
+// Identifier resolution and SQL emission are constrained to the supported grammar.
+const training = {
+  column: [
+    "add an optional column to",
+    "add a field to",
+    "extend with a new column",
+    "give an optional",
+    "store a new field on",
+    "add to",
+    "add column for",
+    "new column in",
+    "add a phone number to",
+  ],
+  table: [
+    "create a table with",
+    "create table",
+    "build a new table called",
+    "new table for",
+    "create a table named",
+    "make a table with",
+    "define a table having",
+  ],
+  index: [
+    "create an index on",
+    "add index for",
+    "speed up lookup by",
+    "index",
+    "add an index to",
+    "index the column",
+    "faster searches on",
+  ],
+  unique: [
+    "make unique",
+    "prevent duplicate values in",
+    "no duplicates",
+    "enforce uniqueness on",
+    "add a unique constraint on",
+    "each must be unique",
+    "ensure is unique",
+  ],
+  required: [
+    "make required",
+    "require a value for",
+    "set not null on",
+    "no missing values",
+    "cannot be empty",
+    "mandatory field",
+    "must be required",
+  ],
+  reference: [
+    "link to",
+    "reference",
+    "make reference",
+    "references",
+    "create a relationship between and",
+    "add foreign key to",
+    "connect to",
+    "foreign key from to",
+  ],
+};
+const labels = Object.keys(training) as (keyof typeof training)[];
+const vocab = new Set<string>();
+const model = labels.map((label) => {
+  const words = training[label].join(" ").split(" ");
+  const counts = new Map<string, number>();
+  for (const w of words) {
+    vocab.add(w);
+    counts.set(w, 1 + (counts.get(w) || 0));
+  }
+  return { label, counts, n: words.length };
+});
+function infer(text: string) {
+  const words = text.split(/[\s.,]+/).filter((w) => vocab.has(w));
+  const scores = model
+    .map((m) => ({
+      label: m.label,
+      score: words.reduce(
+        (total, w) =>
+          total +
+          Math.log((0.25 + (m.counts.get(w) || 0)) / (m.n + 0.25 * vocab.size)),
+        0,
+      ),
+    }))
+    .sort((a, b) => b.score - a.score);
+  if (!words.length || scores[0].score - scores[1].score < 0.25)
+    throw Error(
+      "Please specify the operation, table and column. Try an example below.",
+    );
+  return scores[0].label;
+}
+function guess(name: string) {
+  if (
+    name === "id" ||
+    name.endsWith("_id") ||
+    /^(count|age|quantity)$/.test(name)
+  )
+    return "integer";
+  if (/^(is_|has_|active$|archived$|enabled$)/.test(name)) return "boolean";
+  if (name.endsWith("_at")) return "timestamptz";
+  if (name.endsWith("date") || name === "date_of_birth") return "date";
+  if (/amount|price|cost/.test(name)) return "numeric";
+  return "text";
+}
+export function localDraft(input: string, columns: Column[]) {
+  const text = input
+    .trim()
+    .toLowerCase()
+    .replace(/['"\x60]/g, "")
+    .replace(/[?.!]$/, "")
+    .replace(/e-mail/g, "email")
+    .replace(/phone number/g, "phone_number")
+    .replace(/date of birth/g, "date_of_birth");
+  if (!text || text.length > 600)
+    throw Error("Write a request of up to 600 characters.");
+  if (
+    /\b(drop|delete|erase|remove|wipe|destroy|truncate|rename|replace|discard|purge|overwrite)\b/.test(
+      text,
+    )
+  )
+    throw new Blocked(
+      "This request could remove data. Keep the original table and consider adding an archived_at timestamp.",
+    );
+  if (/^(alter table |create (?:table \w+ *\(|index \w+ on ))/.test(text)) {
+    plan(text);
+    return text;
+  }
+  if (
+    /;|\b(default|cascade|backfill|update|insert|or|except|modify)\b/.test(text)
+  )
+    throw Error(
+      "Please request one supported change without a default or backfill.",
+    );
+  const words: string[] = text.match(/[a-z][a-z0-9_]*/g) || [];
+  const names = new Set(columns.map((c) => c.table_name));
+  if (/\b(?:non[ -]?nullable|unique index)\b/.test(text))
+    throw Error(
+      "Add a nullable column first, then check existing values before adding a constraint. Use UNIQUE for a unique key.",
+    );
+  const kind = infer(text);
+  let sql: string;
+  if (kind === "table") {
+    const parts = text.split(/\s+(?:with|having|containing)\s+|\s*\(\s*/);
+    const name = parts[0]
+      .split(/\s+/)
+      .filter(
+        (x) =>
+          ![
+            "a",
+            "an",
+            "called",
+            "named",
+            "table",
+            "new",
+            "for",
+            "create",
+            "build",
+            "define",
+            "make",
+            "please",
+          ].includes(x),
+      )
+      .at(-1);
+    if (!name || !id(name))
+      throw Error(
+        "Give the new table a name, for example “Create a projects table”.",
+      );
+    const fields = (parts[1] || "id, name")
+      .replace(/\)$/, "")
+      .replace(/\b(columns?|fields?)\b/g, "")
+      .split(/,|\band\b/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => {
+        const [col, type, ...rest] = s.replace(/\s*:\s*/, " ").split(/\s+/);
+        if (!id(col) || rest.length)
+          throw Error(
+            "List simple column names separated by commas, with an optional type.",
+          );
+        return (
+          col +
+          " " +
+          (type || guess(col)).toUpperCase() +
+          (col === "id" ? " PRIMARY KEY" : "")
+        );
+      });
+    sql = "CREATE TABLE " + name + " (\n  " + fields.join(",\n  ") + "\n);";
+  } else {
+    const resolve = (w: string) =>
+      names.has(w) ? w : names.has(w + "s") ? w + "s" : w;
+    const normalized = words.map(resolve);
+    const tables = [...new Set(normalized.filter((w) => names.has(w)))];
+    const table = tables[0];
+    if (!table)
+      throw Error(
+        "Name a visible table such as " +
+          [...names].slice(0, 3).join(" or ") +
+          ".",
+      );
+    if (tables.length > 1 && kind !== "reference")
+      throw Error("Specify one table at a time.");
+    const type = words.find((w) => supported.includes(w));
+    const existing = [
+      ...new Set(
+        words.filter((w) =>
+          columns.some((c) => c.table_name === table && c.column_name === w),
+        ),
+      ),
+    ];
+    const col = existing[0];
+    const prefix = "ALTER TABLE " + table;
+    if (kind === "column") {
+      if (
+        /\b(?:required|mandatory|unique|not null|primary key|foreign key|index)\b/.test(
+          text,
+        )
+      )
+        throw Error(
+          "Draft a nullable column first. Then request a separate constraint or index.",
+        );
+      const destination = text.match(
+        /\b(?:to|in|on) (?:the |my )?(?:table )?(?:public\.)?([a-z][a-z0-9_]*)[ .?!]*$/,
+      )?.[1];
+      if (destination && resolve(destination) !== table)
+        throw Error(
+          "Check the destination table name. Choose a table in the schema.",
+        );
+      const ignore = new Set([
+        "each",
+        "every",
+        "field",
+        "column",
+        "called",
+        "named",
+        "optional",
+        "nullable",
+        "the",
+        "an",
+        "a",
+        "please",
+        "to",
+        "for",
+        "on",
+        "in",
+        "with",
+        "as",
+        "of",
+        "new",
+        "add",
+        "give",
+        "table",
+        "create",
+        "store",
+        "extend",
+        "can",
+        "you",
+        "my",
+        "i",
+        "want",
+        "public",
+        "type",
+        "data",
+        "include",
+        "into",
+        "string",
+        table,
+        type,
+      ]);
+      const parts = words.filter(
+        (w, index) => normalized[index] !== table && !ignore.has(w),
+      );
+      if (!parts.length || parts.length > 3 || parts.includes("and"))
+        throw Error(
+          "Try “Add an optional city to users” or enter SQL directly.",
+        );
+      const name = parts.join("_");
+      sql =
+        prefix +
+        " ADD COLUMN " +
+        name +
+        " " +
+        (type || guess(name)).toUpperCase() +
+        ";";
+    } else {
+      if (!col) throw Error("Choose an existing column in " + table + ".");
+      if (kind !== "reference" && existing.length > 1)
+        throw Error("Choose just one column to review.");
+      if (kind === "index")
+        sql =
+          "CREATE INDEX " +
+          table +
+          "_" +
+          col +
+          "_idx ON " +
+          table +
+          " (" +
+          col +
+          ");";
+      else if (kind === "unique") sql = prefix + " ADD UNIQUE (" + col + ");";
+      else if (kind === "required")
+        sql = prefix + " ALTER COLUMN " + col + " SET NOT NULL;";
+      else {
+        const target = tables[1];
+        const key =
+          words
+            .slice(normalized.indexOf(target) + 1)
+            .find((w) =>
+              columns.some(
+                (c) => c.table_name === target && c.column_name === w,
+              ),
+            ) || "id";
+        if (!target)
+          throw Error(
+            "Use both table names, for example “Link users.team_id to teams.id”.",
+          );
+        sql =
+          prefix +
+          " ADD FOREIGN KEY (" +
+          col +
+          ") REFERENCES " +
+          target +
+          " (" +
+          key +
+          ");";
+      }
+    }
+  }
+  plan(sql);
+  return sql;
+}

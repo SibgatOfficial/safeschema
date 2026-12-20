@@ -8,7 +8,7 @@ import { evaluate } from "../client/src/policy.js";
 export function createApi(
   service: Services,
   token: string,
-  writes = false,
+  exportsEnabled = true,
   now = Date.now,
 ) {
   if (!token || token.trim().length < 24)
@@ -39,7 +39,11 @@ export function createApi(
     express.json({ limit: "8kb" }),
   );
   app.get("/schema", async (_req, res) =>
-    res.json({ schema: await service.columns(), writes }),
+    res.json({
+      schema: await service.columns(),
+      writes: false,
+      exportsEnabled,
+    }),
   );
   app.get("/eval", (_req, res) => res.json({ results: evaluate() }));
   app.post("/start", async (req, res) => {
@@ -81,8 +85,8 @@ export function createApi(
       return res
         .status(409)
         .json({ error: "Expired or completed. Preview again." });
-    if (approved && !writes)
-      return res.status(403).json({ error: "Writes are disabled." });
+    if (approved && !exportsEnabled)
+      return res.status(403).json({ error: "Exports are disabled." });
     pending.delete(thread_id);
     const result = await item.workflow.invoke(
       new Command({ resume: approved }),
@@ -93,12 +97,10 @@ export function createApi(
   const failure: express.ErrorRequestHandler = (error, _req, res, _next) => {
     if (error instanceof ReviewError)
       return res.status(422).json({ error: error.message });
-    res
-      .status(500)
-      .json({
-        error:
-          "Could not confirm the operation. Refresh the schema before retrying.",
-      });
+    res.status(500).json({
+      error:
+        "Could not confirm the operation. Refresh the schema before retrying.",
+    });
   };
   app.use(failure);
   return app;

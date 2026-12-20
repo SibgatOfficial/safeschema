@@ -7,7 +7,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { schemaQuery } from "./src/db.ts";
 import { plan } from "./client/src/policy.ts";
 
-test("only approved, valid, current proposals can change the database", async (t) => {
+test("only current proposals can be exported and the legacy API never writes", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec("CREATE TABLE users(id integer)");
@@ -18,12 +18,9 @@ test("only approved, valid, current proposals can change the database", async (t
   const service = {
     columns: async () => (await db.query(schemaQuery)).rows,
     draft: async () => sql,
-    apply: async (raw) => {
-      await db.query(plan(raw).sql);
-    },
   };
-  for (const writes of [false, true]) {
-    const server = createApi(service, token, writes, () => time).listen(
+  for (const exportsEnabled of [false, true]) {
+    const server = createApi(service, token, exportsEnabled, () => time).listen(
       0,
       "127.0.0.1",
     );
@@ -56,7 +53,7 @@ test("only approved, valid, current proposals can change the database", async (t
     assert.equal(review.interrupt.proposed_sql, sql);
     const yes = { thread_id: review.thread_id, approved: true };
     await send("resume", { ...yes, editedSql: sql }, 400);
-    if (!writes) await send("resume", yes, 403);
+    if (!exportsEnabled) await send("resume", yes, 403);
     assert.equal(
       (await send("resume", { ...yes, approved: false })).result,
       "Rejected",
@@ -66,13 +63,13 @@ test("only approved, valid, current proposals can change the database", async (t
     time += 600001;
     await send("resume", { ...yes, thread_id: expired.thread_id }, 409);
     assert.equal((await service.columns()).length, 1);
-    if (writes) {
+    if (exportsEnabled) {
       const fresh = await send("start", { sql });
       const apply = { ...yes, thread_id: fresh.thread_id };
-      assert.equal((await send("resume", apply)).result, "Applied");
+      assert.equal((await send("resume", apply)).result, plan(sql).sql + ";");
       await send("resume", apply, 409);
-      assert.equal((await service.columns()).length, 2);
-      await send("start", { sql }, 422);
+      assert.equal((await service.columns()).length, 1);
+      await send("start", { sql: "ALTER TABLE users ADD COLUMN id TEXT" }, 422);
     }
   }
 });
