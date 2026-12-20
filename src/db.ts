@@ -1,27 +1,40 @@
 import { Pool } from "pg";
-import * as dotenv from "dotenv";
-dotenv.config();
+import { plan } from "../client/src/policy.js";
 
-const pool = process.env.DATABASE_URL
-  ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 5 })
-  : new Pool({
-      user: process.env.DB_USER, password: process.env.DB_PASSWORD,
-      host: process.env.DB_HOST, port: Number(process.env.DB_PORT), database: process.env.DB_NAME, max: 5
-    });
-
-export const getClient = () => pool;
-
-export async function getLiveDatabaseSchema() {
+let pool: Pool | undefined;
+function database() {
+  if (!process.env.DATABASE_URL) throw new Error("Missing database URL");
+  return (pool ??= new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 4,
+    connectionTimeoutMillis: 5000,
+    statement_timeout: 7000,
+  }));
+}
+export async function columns() {
+  return (
+    await database().query(`SELECT table_name, column_name, data_type
+ FROM information_schema.columns JOIN information_schema.tables
+ USING (table_catalog,table_schema,table_name)
+ WHERE table_schema='public' AND table_type='BASE TABLE'
+ ORDER BY table_name,ordinal_position`)
+  ).rows;
+}
+export async function apply(raw: string) {
+  if (process.env.SAFESCHEMA_ENABLE_WRITES !== "true")
+    throw Error("Writes disabled");
+  const change = plan(raw);
+  const client = await database().connect();
   try {
-    const res = await getClient().query(`SELECT table_name, column_name, data_type, column_default FROM information_schema.columns WHERE table_schema = 'public' ORDER BY table_name, ordinal_position;`);
-    const schemaMap: any = {};
-    for (const row of res.rows) {
-      if (!schemaMap[row.table_name]) schemaMap[row.table_name] = [];
-      const defaultText = row.column_default ? ` DEFAULT ${row.column_default}` : "";
-      schemaMap[row.table_name].push(`${row.column_name} (${row.data_type}${defaultText})`);
-    }
-    let schemaString = "";
-    for (const table in schemaMap) schemaString += `Table '${table}': ${schemaMap[table].join(", ")}\n`;
-    return schemaString;
-  } catch (error) { return "Could not read schema."; }
+    await client.query("BEGIN");
+    await client.query("SET LOCAL lock_timeout = '2s'");
+    await client.query("SET LOCAL search_path = pg_catalog");
+    await client.query(change.sql);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }

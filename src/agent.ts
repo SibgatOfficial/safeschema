@@ -1,110 +1,81 @@
 import { entrypoint, task, interrupt, MemorySaver } from "@langchain/langgraph";
-// @ts-ignore
-import { getClient, getLiveDatabaseSchema } from "./db.js";
-// @ts-ignore
-import { getMigrationHistory } from "./history.js";
+import { plan } from "../client/src/policy.js";
 
-const generateSqlTask = task("generateSql", async (input: any) => {
-  const liveSchema = await getLiveDatabaseSchema();
-  const historyContext = await getMigrationHistory();
-  const prompt = `
-    You are an expert PostgreSQL database engineer.
-    The user wants to make this change to their database: "${input.prompt}"
-    Here is the ACTUAL current database schema:
-    ${liveSchema}
-    ${historyContext}
-    IMPORTANT RULES:
-    1. If a column has a "DEFAULT nextval(...)", it is an AUTO-INCREMENTING PRIMARY KEY. NEVER insert values into this column.
-    2. If you are inserting data, you must ONLY insert into the other columns.
-    Write ONLY the raw PostgreSQL SQL to make this change. Do not include markdown or explanations.
-  `;
+export type Column = {
+  table_name: string;
+  column_name: string;
+  data_type: string;
+};
+export type Services = {
+  columns: () => Promise<Column[]>;
+  apply: (raw: string) => Promise<void>;
+  draft: (prompt: string, schema: Column[]) => Promise<string>;
+};
+export class ReviewError extends Error {}
+export async function draft(prompt: string, schema: Column[]) {
+  const { GROQ_API_KEY, GROQ_MODEL } = process.env;
+  if (!GROQ_API_KEY || !GROQ_MODEL)
+    throw new ReviewError(
+      "Configure Groq on the local server or enter SQL manually.",
+    );
+  const response = await fetch(
+    "https://api.groq.com/openai/v1/chat/completions",
+    {
+      method: "POST",
+      signal: AbortSignal.timeout(16000),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + GROQ_API_KEY,
+      },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        max_tokens: 400,
+        messages: [
+          {
+            role: "system",
+            content:
+              "Return just ALTER TABLE name ADD COLUMN name type; Use simple identifiers. Type must be text, integer, date, boolean, numeric or timestamptz. Reply UNSUPPORTED for other requests.",
+          },
+          { role: "user", content: JSON.stringify({ prompt, schema }) },
+        ],
+      }),
+    },
+  );
+  if (!response.ok)
+    throw new ReviewError("Groq could not draft a change. Try manual SQL.");
+  const text = (await response.json()).choices?.[0]?.message?.content;
+  if (typeof text !== "string") throw new ReviewError("No SQL received.");
+  return text.trim();
+}
 
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${process.env.GROQ_API_KEY}` },
-    // 👈 FIX: Increased max_tokens to 1500 so it doesn't cut off "half SQL"
-    body: JSON.stringify({ model: "qwen/qwen3.8-27b", messages: [{ role: "user", content: prompt }], max_tokens: 1500 }),
-  });
-
-  const data = await response.json();
-  if (data.error) throw new Error(data.error.message);
-
-  let generatedSql = data.choices[0].message.content;
-  generatedSql = generatedSql.replace(/```sql/g, "").replace(/```/g, "").trim();
-  
-  const sqlUpper = generatedSql.toUpperCase();
-  const dangerousKeywords = ["DELETE", "DROP", "TRUNCATE"];
-  const isRisky = dangerousKeywords.some(keyword => sqlUpper.includes(keyword));
-
-  return { userPrompt: input.prompt, sql: generatedSql, risk: isRisky ? "RISKY" : "SAFE" };
-});
-
-const testShadowDbTask = task("testShadowDb", async (migration: any) => {
-  const pool = getClient();
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await client.query(migration.sql);
-    await client.query("ROLLBACK");
-    return { status: "PASSED", rows: result.rows || [], rowCount: result.rowCount || 0, fields: result.fields?.map((f: any) => f.name) || [] };
-  } catch (error: any) {
-    await client.query("ROLLBACK").catch(() => {});
-    return { status: `FAILED: ${error.message}`, rows: [], rowCount: 0, fields: [] };
-  } finally {
-    client.release(); 
-  }
-});
-
-const humanApprovalTask = task("humanApproval", async (state: any) => {
-  return interrupt({ 
-    type: "approval_required", 
-    proposed_sql: state.migration.sql, 
-    risk: state.migration.risk, 
-    shadow_result: state.testResult,
-    approved: true
-  });
-});
-
-const executeMigrationTask = task("executeMigration", async (state: any) => {
-  if (state.decision.approved !== true) return "Migration rejected by human.";
-  
-  // 👈 FIX: Use the edited SQL if the user changed it in Monaco Editor!
-  const finalSql = state.decision.editedSql || state.migration.sql;
-  
-  const pool = getClient();
-  const client = await pool.connect();
-  
-  try {
-    await client.query("BEGIN");
-    await client.query(finalSql); // Execute the edited SQL
-    
-    try {
-      await client.query(`INSERT INTO migration_history (user_prompt, generated_sql, embedding) VALUES ($1, $2, $3)`, [state.migration.userPrompt, finalSql, '[0,0,0]']);
-    } catch (e) {
-      console.log("Migration history table not found, skipping log.");
-    }
-    
-    await client.query("COMMIT");
-    return "Successfully executed on production DB.";
-  } catch (error: any) {
-    await client.query("ROLLBACK").catch(() => {});
-    return `Database Execution Error: ${error.message}`;
-  } finally {
-    client.release();
-  }
-});
-
-export const workflow = entrypoint(
-  { checkpointer: new MemorySaver(), name: "safeSchemaAgent" },
-  async (input: any) => {
-    const migration = await generateSqlTask(input);
-    const testResult = await testShadowDbTask(migration);
-    
-    if (testResult.status.startsWith("FAILED")) {
-      return `Blocked by Shadow DB: ${testResult.status}`;
-    }
-    
-    const decision = await humanApprovalTask({ migration, testResult });
-    return await executeMigrationTask({ migration, decision });
-  }
-);
+export function makeWorkflow(service: Services) {
+  const inspect = task(
+    "checkSchema",
+    async (input: { prompt?: string; sql?: string }) => {
+      const schema = await service.columns();
+      const raw = input.sql ?? (await service.draft(input.prompt!, schema));
+      let change;
+      try {
+        change = plan(raw);
+      } catch (e) {
+        throw new ReviewError((e as Error).message);
+      }
+      const columns = schema.filter((c) => c.table_name === change.table);
+      if (!columns.length) throw new ReviewError("Unknown table.");
+      if (columns.some((c) => c.column_name === change.column))
+        throw new ReviewError("This column already exists.");
+      return raw;
+    },
+  );
+  const execute = task("applyReviewedChange", service.apply);
+  return entrypoint(
+    { name: "migration", checkpointer: new MemorySaver() },
+    async (input: { prompt?: string; sql?: string }) => {
+      const raw = await inspect(input);
+      const approved = interrupt({ proposed_sql: raw });
+      if (approved !== true) return "Rejected";
+      await execute(raw);
+      return "Applied";
+    },
+  );
+}
