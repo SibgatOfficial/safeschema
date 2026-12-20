@@ -11,14 +11,13 @@ function database() {
     statement_timeout: 7000,
   }));
 }
-export async function columns() {
-  return (
-    await database().query(`SELECT table_name, column_name, data_type
+export const schemaQuery = `SELECT table_name, column_name, data_type
  FROM information_schema.columns JOIN information_schema.tables
  USING (table_catalog,table_schema,table_name)
  WHERE table_schema='public' AND table_type='BASE TABLE'
- ORDER BY table_name,ordinal_position`)
-  ).rows;
+ ORDER BY table_name,ordinal_position`;
+export async function columns() {
+  return (await database().query(schemaQuery)).rows;
 }
 export async function apply(raw: string) {
   if (process.env.SAFESCHEMA_ENABLE_WRITES !== "true")

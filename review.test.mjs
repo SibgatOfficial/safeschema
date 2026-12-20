@@ -4,22 +4,19 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createApi } from "./src/api.ts";
 import { PGlite } from "@electric-sql/pglite";
+import { schemaQuery } from "./src/db.ts";
 import { plan } from "./client/src/policy.ts";
 
 test("only approved, valid, current proposals can change the database", async (t) => {
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec("CREATE TABLE users(id integer)");
+  await db.exec("CREATE VIEW summary AS SELECT id FROM users");
   const token = randomUUID();
   let time = 0;
   const sql = "ALTER TABLE users ADD COLUMN city TEXT";
   const service = {
-    columns: async () =>
-      (
-        await db.query(
-          "SELECT * FROM information_schema.columns WHERE table_schema='public'",
-        )
-      ).rows,
+    columns: async () => (await db.query(schemaQuery)).rows,
     draft: async () => sql,
     apply: async (raw) => {
       await db.query(plan(raw).sql);
@@ -50,6 +47,11 @@ test("only approved, valid, current proposals can change the database", async (t
     };
     await send("start", { sql }, 401, false);
     await send("start", { sql: "DROP TABLE users" }, 422);
+    await send(
+      "start",
+      { sql: "ALTER TABLE summary ADD COLUMN city TEXT" },
+      422,
+    );
     const review = await send("start", { prompt: "Add city" });
     assert.equal(review.interrupt.proposed_sql, sql);
     const yes = { thread_id: review.thread_id, approved: true };
