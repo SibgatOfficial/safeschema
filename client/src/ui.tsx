@@ -267,11 +267,13 @@ export function Result({
       <p>
         {risks[c.kind]}{" "}
         {demo && conflict
-          ? "No sample data changed. Review the conflicting records before adding this constraint."
+          ? c.kind === "unique"
+            ? "The sample contains repeated values. Choose a different key or resolve the duplicates before adding this constraint."
+            : "No sample data changed. Review the conflicting records before adding this constraint."
           : demo
             ? "Rolled back in the sandbox. " +
               review.rows +
-              " sample rows in " +
+              (review.rows === 1 ? " sample row in " : " sample rows in ") +
               c.table +
               "."
             : "No changes made to the connected database."}
@@ -286,8 +288,12 @@ export function Result({
                 : "Optional check · returns a count only."
               : String(review.count) +
                 (c.kind === "unique"
-                  ? " duplicate groups."
-                  : " rows in conflict.")}
+                  ? review.count === 1
+                    ? " duplicate group."
+                    : " duplicate groups."
+                  : review.count === 1
+                    ? " row in conflict."
+                    : " rows in conflict.")}
           </p>
           <details open={review.count == null}>
             <summary>Read-only verification query</summary>

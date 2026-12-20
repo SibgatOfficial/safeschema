@@ -284,7 +284,7 @@ export function service(db: Store, remote: typeof postgres = postgres) {
           ? "Structure checked"
           : count === undefined
             ? "Needs data check"
-            : count + " conflicts";
+            : count + (count === 1 ? " conflict" : " conflicts");
     add("Reviewed", note);
     return {
       ...(await save()),
