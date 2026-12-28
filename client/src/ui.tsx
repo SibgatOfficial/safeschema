@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import React, { useEffect, useRef, type ReactNode } from "react";
 import {
   CheckCircle2,
   ShieldAlert,
@@ -64,6 +64,16 @@ export function Modal({
     </dialog>
   );
 }
+function constraintLabel(change: Change) {
+  switch (change.kind) {
+    case "index": return "Index";
+    case "unique": return "Unique";
+    case "required": return "Not null";
+    case "reference": return "Link to " + change.target + "." + change.key;
+    default: return "";
+  }
+}
+
 export function Schema({
   schema,
   review,
@@ -73,7 +83,7 @@ export function Schema({
   review?: Review;
   expanded?: boolean;
 }) {
-  const [folded, toggle] = useState<string[]>(["orders"]);
+  const [folded, toggle] = React.useState<string[]>([]);
   const c = review?.blocked || review?.count ? undefined : review?.change;
   const names = [...new Set(schema.columns.map((col) => col.table_name))];
   if (c?.kind === "table") names.push(c.table);
@@ -110,55 +120,53 @@ export function Schema({
               </button>
               {show && (
                 <>
-                  {cols.map((col) => (
-                    <div className="schema-row" key={col.column_name}>
-                      <span>
-                        {col.primary ? (
-                          <KeyRound className="key" />
-                        ) : col.reference ? (
-                          <Link2 />
-                        ) : (
-                          <i />
+                  {cols.map((col) => {
+                    const proposal = c?.table === name && c.column === col.column_name
+                      ? constraintLabel(c) : "";
+                    const current = col.primary ? "" : col.unique_key ? "Unique" : col.indexed ? "Indexed" : "";
+                    return (
+                      <div className={"schema-row" + (proposal ? " proposed" : "")} key={col.column_name}>
+                        <span>
+                          {col.primary ? (
+                            <KeyRound className="key" />
+                          ) : col.reference ? (
+                            <Link2 />
+                          ) : (
+                            <i />
+                          )}
+                          {col.column_name}
+                        </span>
+                        <div className="column-type">
+                          <code>
+                            {col.data_type.replace(
+                              "timestamp with time zone",
+                              "timestamptz",
+                            )}
+                          </code>
+                          {proposal ? (
+                            <small>Proposed · {proposal}</small>
+                          ) : !expanded && current && <small>{current}</small>}
+                        </div>
+                        {expanded && (
+                          <small>
+                            {[
+                              col.primary
+                                ? "Primary key"
+                                : col.unique_key
+                                  ? "Unique"
+                                  : col.indexed
+                                    ? "Indexed"
+                                    : "",
+                              col.nullable === false ? "Required" : "",
+                              col.reference ? "→ " + col.reference : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </small>
                         )}
-                        {col.column_name}
-                      </span>
-                      <code>
-                        {col.data_type.replace(
-                          "timestamp with time zone",
-                          "timestamptz",
-                        )}
-                      </code>
-                      {expanded && (
-                        <small>
-                          {[
-                            col.primary
-                              ? "Primary key"
-                              : col.unique_key
-                                ? "Unique"
-                                : col.indexed
-                                  ? "Indexed"
-                                  : "",
-                            col.nullable === false ? "Required" : "",
-                            col.reference ? "→ " + col.reference : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </small>
-                      )}
-                    </div>
-                  ))}
-                  {c?.table === name && !c.fields.length && (
-                    <div className="schema-row proposed">
-                      <span>{c.column}</span>
-                      <code>
-                        {c.kind === "reference"
-                          ? "→ " + c.target + "." + c.key
-                          : c.kind === "required"
-                            ? "NOT NULL"
-                            : c.kind.toUpperCase()}
-                      </code>
-                    </div>
-                  )}
+                      </div>
+                    );
+                  })}
                   {c?.table === name &&
                     c.fields.map((f) => (
                       <div className="schema-row proposed" key={f.name}>

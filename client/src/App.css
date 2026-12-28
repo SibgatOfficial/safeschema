@@ -406,6 +406,21 @@ main {
 .proposed {
   background: #e6f8f0;
 }
+.column-type {
+  display: grid;
+  min-width: 0;
+  text-align: right;
+}
+.column-type small {
+  color: #53607a;
+  font-size: 11px;
+  font-weight: 540;
+  line-height: 1.4;
+}
+.proposed .column-type small {
+  color: #076447;
+  font-weight: 630;
+}
 .subtle {
   margin-top: 7px;
 }
