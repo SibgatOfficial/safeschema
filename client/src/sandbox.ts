@@ -1,6 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { plan, verify, quote, checkQuery } from "./policy.ts";
 import { inspect } from "./schema.ts";
+import { columnDiff } from "./diff.ts";
 export type { Column } from "./policy.ts";
 export async function createDemo() {
   const db = new PGlite();
@@ -25,7 +26,8 @@ export async function createDemo() {
     async preview(raw: string) {
       pending = undefined;
       const change = plan(raw);
-      verify(change, await snapshot());
+      const before = await snapshot();
+      verify(change, before);
       const query = checkQuery(change);
       if (query) {
         const count = Number(
@@ -33,16 +35,20 @@ export async function createDemo() {
         );
         if (count) return { ...change, conflicts: count };
       }
-      const rows = await db.transaction(async (tx) => {
+      const preview = await db.transaction(async (tx) => {
         await tx.query(change.sql);
+        const inside = await inspect(async (statement) => (await tx.query(statement)).rows);
+        const diff = columnDiff(before, inside, change.table);
         const count = await tx.query<{ count: number }>(
           "SELECT count(*)::int AS count FROM public." + quote(change.table),
         );
         await tx.rollback();
-        return count.rows[0].count;
+        return { rows: count.rows[0].count, diff };
       });
+      if (JSON.stringify(await snapshot()) !== JSON.stringify(before))
+        throw Error("The sandbox schema changed unexpectedly. Reset before reviewing.");
       pending = raw;
-      return { ...change, rows, conflicts: 0 };
+      return { ...change, ...preview, conflicts: 0 };
     },
     async decide(raw: string, apply: boolean) {
       const reviewed = pending;

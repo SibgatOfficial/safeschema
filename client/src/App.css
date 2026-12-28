@@ -446,6 +446,30 @@ main {
   border-top: 1px solid var(--line);
   background: linear-gradient(#edfcf6, white);
 }
+.verified-diff, .alternative {
+  margin: 14px 0;
+  border: 1px solid #d4e9e2;
+  border-radius: 12px;
+  background: #fff;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.verified-diff > div { padding: 13px 14px; border-bottom: 1px solid #e3edea }
+.verified-diff code { font-weight: 600; color: #232d44 }
+.verified-diff dl {
+  margin: 10px 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px,100%), 1fr));
+  gap: 8px;
+}
+.verified-diff dl > div { background: #f5f6f9; padding: 8px 10px; border-radius: 7px }
+.verified-diff dl > div + div { background: #eaf9f2; color: #15533f }
+.verified-diff dt { font-size: 11px; font-weight: 650; letter-spacing: .035em; text-transform: uppercase }
+.verified-diff dd { margin: 3px 0 0; font-variant-numeric: tabular-nums }
+.verified-diff strong { display:flex; align-items:center; gap:7px; font-weight:550; color:#166047; padding:10px 14px }
+.verified-diff strong svg { flex:none; width:16px }
+.alternative { padding: 14px; border-color: #efdbc7 }
+.alternative button { color: #5132b2 }
 .review.warn {
   background: #fff6ee;
 }

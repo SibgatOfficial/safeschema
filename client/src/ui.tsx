@@ -13,8 +13,10 @@ import {
   FlaskConical,
 } from "lucide-react";
 import { checkQuery, type Snapshot, type Change } from "./policy";
+import type { ColumnDelta } from "./diff";
 export type Review = {
   change: Change;
+  diff?: ColumnDelta[];
   rows?: number;
   blocked?: boolean;
   count?: number | null;
@@ -72,7 +74,7 @@ export function Schema({
   expanded?: boolean;
 }) {
   const [folded, toggle] = useState<string[]>(["orders"]);
-  const c = review?.change;
+  const c = review?.blocked || review?.count ? undefined : review?.change;
   const names = [...new Set(schema.columns.map((col) => col.table_name))];
   if (c?.kind === "table") names.push(c.table);
   return (
@@ -217,11 +219,13 @@ export function Result({
   demo,
   act,
   busy,
+  suggestIndex,
 }: {
   review: Review;
   demo: boolean;
   act: (s: string) => void;
   busy: boolean;
+  suggestIndex?: () => void;
 }) {
   const c = review.change,
     query = checkQuery(c);
@@ -278,7 +282,28 @@ export function Result({
               "."
             : "No changes made to the connected database."}
       </p>
+      {demo && review.diff && !conflict && (
+        <div className="verified-diff" aria-label="Observed schema changes" role="group">
+          {review.diff.map(field => (
+            <div key={field.name}>
+              <code>{c.table}.{field.name}</code>
+              <dl>
+                <div><dt>Before</dt><dd>{field.before ?? "No column"}</dd></div>
+                <div><dt>During preview</dt><dd>{field.after}</dd></div>
+              </dl>
+            </div>
+          ))}
+          <strong><CheckCircle2 /> Original schema restored and verified</strong>
+        </div>
+      )}
       <pre>{c.sql};</pre>
+      {conflict && suggestIndex && (
+        <div className="alternative">
+          <b>Do values need to be unique?</b>
+          <p>If you only need faster lookups, a regular index allows repeated values. It will not enforce uniqueness.</p>
+          <button disabled={busy} onClick={suggestIndex}>Draft a regular index <ArrowRight /></button>
+        </div>
+      )}
       {(!demo || conflict) && query && (
         <>
           <p>

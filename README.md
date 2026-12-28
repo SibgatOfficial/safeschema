@@ -6,9 +6,9 @@ Draft a PostgreSQL change in plain English, inspect the proposed SQL and check w
 
 ## Try it in a minute
 
-1. Start with **Add an optional city to users**. Click **Draft SQL**, then **Review SQL**. Compare the highlighted field with the current table. The sandbox rolls back the preview.
+1. Start with **Add an optional city to users**. Click **Draft SQL**, then **Review SQL**. Compare the catalog before and inside the transaction. The sandbox rolls back the change and verifies that the original schema is restored.
 2. Choose **Apply to sandbox** and find `city` in the sample schema. **Reset** restores the original tables.
-3. Choose **Try duplicates**, then **Review SQL**. Two sample orders share a status. SafeSchema reports one duplicate group and blocks the proposed unique constraint.
+3. Choose **Try duplicates**, then **Review SQL**. Two sample orders share a status. SafeSchema reports one duplicate group and blocks the proposed unique constraint. If the goal is faster lookups instead, choose **Draft a regular index**. Review this new draft separately. An index alone does not enforce uniqueness.
 4. Try **Test guard**. You can also type `DROP TABLE users;` directly in the editor. The policy blocks the change and suggests a safer approach.
 
 ## What it understands

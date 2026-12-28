@@ -123,6 +123,7 @@ export default function App() {
     [copied, copy] = useState(false);
   const [loading, load] = useState(true);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const generated = useRef(false);
   const history = profile.user
     ? [...guest, ...profile.history].sort((a, b) => b.time - a.time)
     : guest;
@@ -176,6 +177,7 @@ export default function App() {
     setReview(undefined);
   }
   function change(text: string) {
+    generated.current = false;
     invalidate();
     edit(text);
   }
@@ -234,6 +236,8 @@ export default function App() {
   }
   function choose(value: string) {
     invalidate();
+    if (generated.current) edit("");
+    generated.current = false;
     ask(value);
   }
   function example(value: string) {
@@ -244,11 +248,14 @@ export default function App() {
   function draft(cloud = false, requestText = prompt) {
     return work("Drafting SQL", async () => {
       setReview(undefined);
+      if (generated.current) edit("");
+      generated.current = false;
       if (cloud) show("");
       const raw = cloud
         ? (await request("draft", { prompt, metadata, consent: true })).sql
         : localDraft(requestText, schema.columns);
       const c = plan(raw);
+      generated.current = true;
       edit(raw);
       verify(c, schema);
       say(
@@ -299,8 +306,8 @@ export default function App() {
               record("Blocked", "Sample data conflicts");
               return;
             }
-            setReview({ change: result, rows: result.rows });
-            record("Reviewed", "Dry run passed");
+            setReview({ change: result, rows: result.rows, diff: result.diff });
+            record("Reviewed", "Rollback verified · " + result.diff.map(d => result.table + "." + d.name).join(", "));
           } else {
             const data = await request(action, {
               ...args,
@@ -514,7 +521,8 @@ export default function App() {
                     {demo ? "Sandbox" : "Read only"}
                   </span>
                   <h1>Migration studio</h1>
-                  <p>Describe a database change and review the SQL.</p>
+                  <p>{demo ? "Test a change in a private sample database. No account needed." :
+                    "Check your schema and export SQL. Your database stays read-only."}</p>
                 </div>
               </section>
               <section className="composer card">
@@ -670,6 +678,11 @@ export default function App() {
                       demo={demo}
                       act={act}
                       busy={!!busy}
+                      suggestIndex={demo && review.blocked && review.change.kind === "unique" &&
+                        !schema.columns.some(col => col.table_name === review.change.table &&
+                          col.column_name === review.change.column && col.indexed)
+                        ? () => example("Index " + review.change.table + "." + review.change.column)
+                        : undefined}
                     />
                   )}
                 </section>
