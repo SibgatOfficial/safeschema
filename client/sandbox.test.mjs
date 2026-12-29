@@ -4,6 +4,22 @@ import { createDemo } from "./src/sandbox.ts";
 import { examples, plan, evaluate } from "./src/policy.ts";
 import { localDraft } from "./src/language.ts";
 import { columnDiff } from "./src/diff.ts";
+test("the original fullname request previews, rolls back, applies once and rejects duplicates", async (t) => {
+  const db = await createDemo();
+  t.after(() => db.close());
+  const original = await db.snapshot();
+  const sql = localDraft("Add an fullname column to the user", original.columns);
+  assert.equal(sql, "ALTER TABLE users ADD COLUMN fullname TEXT;");
+  const preview = await db.preview(sql);
+  assert.deepEqual(preview.diff, [{ name: "fullname", before: null, after: "text · optional" }]);
+  assert.deepEqual(await db.snapshot(), original);
+  await db.decide(sql, true);
+  const added = (await db.columns()).filter(col => col.table_name === "users" && col.column_name === "fullname");
+  assert.equal(added.length, 1);
+  assert.equal(added[0].data_type, "text");
+  assert.equal(added[0].nullable, true);
+  await assert.rejects(db.preview(sql), /already exists/);
+});
 test("every supported example shows observed changes and restores the original catalog", async (t) => {
   const db = await createDemo();
   t.after(() => db.close());

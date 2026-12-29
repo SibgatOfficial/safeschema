@@ -87,9 +87,24 @@ function infer(text: string) {
     .sort((a, b) => b.score - a.score);
   if (!words.length || scores[0].score - scores[1].score < 0.25)
     throw Error(
-      "Please specify the operation, table and column. Try an example below.",
+      "I couldn’t identify the change. Try “Add a city column to users” or choose an example.",
     );
   return scores[0].label;
+}
+// Plain articles can outweigh "add" in the statistical model. Honor an
+// explicit operation first, leaving the classifier for less direct wording.
+function intent(text: string): keyof typeof training {
+  if (/^(add|create)\b/.test(text)) {
+    const object = text.match(/\b(table|column|field|index|constraint|key)\b/)?.[1];
+    if (object === "index") return "index";
+    if (object === "column" || object === "field") return "column";
+    if (object === "table" && /^create (?:a |an |the )?(?:new )?(?:\w+ )?table\b/.test(text))
+      return "table";
+    if (/^add\b/.test(text) && /\b(to|in|into|on)\b/.test(text) &&
+        !/\b(table with|index|constraint|key|unique|reference|references|relationship|not null|mandatory|required)\b/.test(text))
+      return "column";
+  }
+  return infer(text);
 }
 function guess(name: string) {
   if (
@@ -110,6 +125,9 @@ export function localDraft(input: string, columns: Column[]) {
     .toLowerCase()
     .replace(/['"\x60]/g, "")
     .replace(/[?.!]$/, "")
+    .replace(/\s+/g, " ")
+    .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) (?:you )?to )+/, "")
+    .replace(/,? please$/, "")
     .replace(/e-mail/g, "email")
     .replace(/phone number/g, "phone_number")
     .replace(/date of birth/g, "date_of_birth");
@@ -139,7 +157,7 @@ export function localDraft(input: string, columns: Column[]) {
     throw Error(
       "Add a nullable column first, then check existing values before adding a constraint. Use UNIQUE for a unique key.",
     );
-  const kind = infer(text);
+  const kind = intent(text);
   let sql: string;
   if (kind === "table") {
     const parts = text.split(/\s+(?:with|having|containing)\s+|\s*\(\s*/);
@@ -212,6 +230,12 @@ export function localDraft(input: string, columns: Column[]) {
     const col = existing[0];
     const prefix = "ALTER TABLE " + table;
     if (kind === "column") {
+      if (/[,()]|\b(?:and|then|columns|fields|also)\b/.test(text))
+        throw Error("Ask for one column at a time. Use a simple name and a supported type.");
+      if (/\b(?:varchar|char|jsonb?|float|double|serial|decimal|datetime|array)\b/.test(text))
+        throw Error("Choose a supported type such as text, integer or boolean.");
+      if (words.filter((word) => supported.includes(word)).length > 1)
+        throw Error("Choose one type for the new column.");
       if (
         /\b(?:required|mandatory|unique|not null|primary key|foreign key|index)\b/.test(
           text,
@@ -221,7 +245,7 @@ export function localDraft(input: string, columns: Column[]) {
           "Draft a nullable column first. Then request a separate constraint or index.",
         );
       const destination = text.match(
-        /\b(?:to|in|on) (?:the |my )?(?:table )?(?:public\.)?([a-z][a-z0-9_]*)[ .?!]*$/,
+        /\b(?:to|into|in|on) (?:the |my )?(?:table )?(?:public\.)?([a-z][a-z0-9_]*)(?: table)?$/,
       )?.[1];
       if (destination && resolve(destination) !== table)
         throw Error(
@@ -271,9 +295,9 @@ export function localDraft(input: string, columns: Column[]) {
       const parts = words.filter(
         (w, index) => normalized[index] !== table && !ignore.has(w),
       );
-      if (!parts.length || parts.length > 3 || parts.includes("and"))
+      if (!parts.length || parts.length > 3 || parts.some((w) => !id(w)))
         throw Error(
-          "Try “Add an optional city to users” or enter SQL directly.",
+          "Name one new column. Try “Add a city column to " + table + "”.",
         );
       const name = parts.join("_");
       sql =

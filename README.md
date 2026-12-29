@@ -22,7 +22,9 @@ Draft a PostgreSQL change in plain English, inspect the proposed SQL and check w
 | Make users.email unique | Existing keys and duplicate non-null values |
 | Make users.name required | Nullability and existing nulls |
 
-The local assistant uses a small Naive Bayes classifier trained on example phrases and a constrained SQL builder. It can misunderstand unfamiliar wording. Check the identifiers and inferred types. Manual SQL uses the same parser. Groq is an optional server integration that stays off until configured. Only the sample database can run the proposed migration inside SafeSchema.
+Try “Add a fullname column to the user” in the sample workspace. The local assistant resolves `user` to `users` and drafts `ALTER TABLE users ADD COLUMN fullname TEXT;`. Review the SQL to preview the change and see the automatic rollback.
+
+The local assistant recognizes explicit column, field, table and index requests first. It uses a small Naive Bayes classifier for other phrasing and a constrained SQL builder. Check inferred identifiers and types before approving a draft. Manual SQL uses the same parser. Groq is an optional server integration that stays off until configured. Only the sample database can run the proposed migration inside SafeSchema.
 
 ## Review a connected database
 
