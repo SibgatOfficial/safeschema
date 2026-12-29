@@ -45,6 +45,36 @@ test("explicit fields stay separate from indexes, constraints and new tables", (
   assert.throws(() => verify(plan(draft("Add an email column to the user")), schema), /already exists/);
 });
 
+test("type aliases cannot become part of the new field name", () => {
+  for (const [prompt, column] of [
+    ["Add an int column score in users", "score INTEGER"],
+    ["Add a column balance to users as int", "balance INTEGER"],
+    ["Create a bool field named subscribed on the user table", "subscribed BOOLEAN"],
+    ["Add a new column fullname (text) to the user table", "fullname TEXT"],
+    ["Add an optional amount column as a string to users", "amount TEXT"],
+    ["Add a full name column to the user database", "full_name TEXT"],
+    ["Add a user name column to the user", "user_name TEXT"],
+  ]) assert.equal(draft(prompt), "ALTER TABLE users ADD COLUMN " + column + ";", prompt);
+});
+
+test("explicit constraints are never silently downgraded to ordinary indexes", () => {
+  for (const prompt of [
+    "Add unique constraint to email column on the user table",
+    "Create a unique constraint on the users.email column",
+    "Make the email field in the user table unique",
+    "Ensure users.email is unique",
+  ]) assert.equal(draft(prompt), "ALTER TABLE users ADD UNIQUE (email);", prompt);
+  assert.equal(plan(draft("Add an index to the email column of users")).kind, "index");
+  assert.equal(plan(draft("Set the name column in users to not null")).kind, "required");
+  for (const prompt of [
+    "Do not add a city column to users", "Don't add an index on users.email",
+    "show me columns in the users table", "What is the users table?",
+    "Add a unique index on users.email", "Make users.email unique and required",
+    "Add a unique constraint and an index to users.email", "Add a city column to users (varchar)",
+    "Add an age column to users as a bool and int",
+  ]) assert.throws(() => draft(prompt), Error, prompt);
+});
+
 test("unsafe or incomplete requests stay blocked instead of producing a guessed field", () => {
   assert.throws(() => draft("Add a column to users then drop orders"), Blocked);
   for (const prompt of [

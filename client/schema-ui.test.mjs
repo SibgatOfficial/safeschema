@@ -29,3 +29,15 @@ test("committed and proposed index states look different", () => {
   assert.equal((html.match(/class="schema-row/g) ?? []).length, 2);
   assert.match(html, /\+ region/);
 });
+
+test("the active table is pinned without mutating the schema or pre-applying changes", () => {
+  const schema = {
+    columns: [column, { table_name: "users", column_name: "name", data_type: "text" }],
+    names: ["orders", "users"],
+  };
+  const html = renderToStaticMarkup(createElement(Schema, { schema, activeTable: "users" }));
+  assert.match(html, /Search tables and columns/);
+  assert.ok(html.indexOf("users") < html.indexOf("orders"));
+  assert.doesNotMatch(html, /fullname|Proposed/);
+  assert.equal(schema.columns[0].table_name, "orders");
+});

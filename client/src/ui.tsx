@@ -8,6 +8,7 @@ import {
   Link2,
   ChevronDown,
   ArrowRight,
+  Search,
   Database,
   Download,
   FlaskConical,
@@ -78,32 +79,72 @@ export function Schema({
   schema,
   review,
   expanded = false,
+  activeTable,
 }: {
   schema: Snapshot;
   review?: Review;
   expanded?: boolean;
+  activeTable?: string;
 }) {
   const [folded, toggle] = React.useState<string[]>([]);
+  const [filter, setFilter] = React.useState("");
+  const query = filter.trim().toLowerCase();
   const c = review?.blocked || review?.count ? undefined : review?.change;
-  const names = [...new Set(schema.columns.map((col) => col.table_name))];
-  if (c?.kind === "table") names.push(c.table);
+  const tables = new Map<string, Snapshot["columns"]>();
+  for (const column of schema.columns) {
+    const table = tables.get(column.table_name);
+    if (table) table.push(column);
+    else tables.set(column.table_name, [column]);
+  }
+  if (c?.kind === "table") tables.set(c.table, []);
+  // Keep the affected table visible alongside the draft and its dry run.
+  const ordered = Array.from(tables);
+  const active = ordered.findIndex(([name]) => name === activeTable);
+  if (active > 0) ordered.unshift(...ordered.splice(active, 1));
+  const matches = ordered.filter(([name, columns]) =>
+    !query || name.includes(query) ||
+    columns.some(col => (name + "." + col.column_name).includes(query)) ||
+    (c?.table === name && c.fields.some(f => (name + "." + f.name).includes(query))),
+  );
   return (
     <section className={expanded ? "schema map" : "schema card"}>
       <div className="row">
         <h2>
           <Database /> {expanded ? "Public schema" : "Tables"}
         </h2>
-        <span className="badge">{names.length}</span>
+        <span className="badge" aria-live="polite">
+          {query ? matches.length + " of " + tables.size : tables.size}
+        </span>
       </div>
+      <label className="search">
+        <Search />
+        <input
+          type="search"
+          aria-label="Search tables and columns"
+          placeholder="Find a table or column"
+          value={filter}
+          onChange={e => setFilter(e.target.value)}
+        />
+      </label>
       <div className="tables">
-        {names.map((name) => {
-          const cols = schema.columns.filter((x) => x.table_name === name);
-          const show = expanded || !folded.includes(name) || c?.table === name;
+        {!matches.length && (
+          <div className="empty" role="status">
+            {query ? (
+              <>
+                <b>No tables match</b>
+                <button onClick={() => setFilter("")}>Clear search</button>
+              </>
+            ) : <b>No public tables found</b>}
+          </div>
+        )}
+        {matches.map(([name, cols]) => {
+          const show = expanded || !!query || !folded.includes(name) || c?.table === name;
           return (
             <div key={name} className={expanded ? "table card" : "table"}>
               <button
                 className="tabletitle"
-                disabled={expanded || c?.table === name}
+                data-active={name === activeTable || undefined}
+                disabled={expanded || !!query || c?.table === name}
                 onClick={() =>
                   toggle(
                     show ? [...folded, name] : folded.filter((i) => i !== name),
@@ -116,7 +157,7 @@ export function Schema({
                 {c?.kind === "table" && name === c.table && (
                   <small>Proposed</small>
                 )}
-                {!expanded && <ChevronDown className={show ? "" : "closed"} />}
+                {!expanded && !query && c?.table !== name && <ChevronDown className={show ? "" : "closed"} />}
               </button>
               {show && (
                 <>
@@ -134,7 +175,8 @@ export function Schema({
                           ) : (
                             <i />
                           )}
-                          {col.column_name}
+                      {query && (name + "." + col.column_name).includes(query) && !name.includes(query)
+                        ? <mark>{col.column_name}</mark> : col.column_name}
                         </span>
                         <div className="column-type">
                           <code>

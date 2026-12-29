@@ -8,7 +8,14 @@ export function Brand() {
         fill="none"
         aria-hidden="true"
       >
-        <path d="m17 1 15 6v10q0 11-15 18Q2 28 2 17V7Z" fill="#6646e9" />
+        <defs>
+          <linearGradient id="shield" x1="0" y1="0" x2="1" y2="1">
+            <stop stopColor="#12bcd4" />
+            <stop offset=".5" stopColor="#415ee7" />
+            <stop offset="1" stopColor="#4a3ecb" />
+          </linearGradient>
+        </defs>
+        <path d="m17 1 15 6v10q0 11-15 18Q2 28 2 17V7Z" fill="url(#shield)" />
         <path d="m8 13 9-4 9 4-9 4z" fill="#fff" />
         <path
           d="m8 18 9 4 9-4m-18 5 9 4 9-4"
@@ -27,9 +34,9 @@ export function Landscape() {
     <svg
       className="landscape"
       aria-hidden="true"
-      viewBox="0 0 800 240"
+      viewBox="376 0 424 240"
       fill="none"
-      preserveAspectRatio="xMaxYMid slice"
+      preserveAspectRatio="xMidYMid meet"
     >
       <defs>
         <linearGradient id="sky" x1="0" y1="0" x2="1" y2=".25">

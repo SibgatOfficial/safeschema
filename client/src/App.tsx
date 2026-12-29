@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { Fragment, useEffect, useState, useRef } from "react";
 import {
   Sparkles,
   ArrowUpRight,
@@ -6,7 +6,11 @@ import {
   Database,
   History,
   TableProperties,
-  BookOpen,
+  CircleHelp,
+  ChevronDown,
+  Moon,
+  Sun,
+  Search,
   RotateCcw,
   ChevronRight,
   FileCode2,
@@ -105,6 +109,18 @@ function download(file: string, table: string) {
 const empty: Snapshot = { columns: [], names: [] };
 export default function App() {
   const [profile, setProfile] = useState<Profile>({ history: [] });
+  const [dark, setDark] = useState(() => {
+    try {
+      return localStorage.getItem("safeschema.theme") === "dark";
+    } catch {
+      return false;
+    }
+  });
+  const [historySearch, searchHistory] = useState("");
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
+  const gutter = useRef<HTMLSpanElement>(null);
+  const [draftTable, setDraftTable] = useState("");
   const [schema, setSchema] = useState(empty);
   const [page, go] = useState("Studio"),
     [dialog, show] = useState(""),
@@ -127,6 +143,11 @@ export default function App() {
   const history = profile.user
     ? [...guest, ...profile.history].sort((a, b) => b.time - a.time)
     : guest;
+  const entries = history.filter((entry) =>
+    [entry.note, entry.sql, entry.database, entry.state].some((value) =>
+      value.toLowerCase().includes(historySearch.trim().toLowerCase()),
+    ),
+  );
   const mentioned = new Set(
     prompt.toLowerCase().match(/[a-z][a-z0-9_]*/g) ?? [],
   );
@@ -142,6 +163,34 @@ export default function App() {
         [c.table_name, c.column_name, c.data_type, c.reference || ""].join(" "),
       )
       .join("\n") || "No matching tables";
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+    try {
+      localStorage.setItem("safeschema.theme", dark ? "dark" : "light");
+    } catch {
+      // Theme changes still work in a tab with storage disabled.
+    }
+  }, [dark]);
+  useEffect(() => {
+    if (error || notice) feedback.current?.scrollIntoView({ block: "nearest" });
+  }, [error, notice]);
+  useEffect(() => {
+    if (!menu) return;
+    const desktop = window.matchMedia("(min-width: 961px)");
+    function dismiss() {
+      open(false);
+      menuButton.current?.focus();
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") dismiss();
+    }
+    desktop.addEventListener("change", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      desktop.removeEventListener("change", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [menu]);
   useEffect(() => {
     let current = true;
     database()
@@ -178,13 +227,16 @@ export default function App() {
   }
   function change(text: string) {
     generated.current = false;
+    setDraftTable("");
     invalidate();
     edit(text);
   }
   function navigate(p: string) {
     clear();
     open(false);
+    searchHistory("");
     go(p);
+    window.scrollTo(0, 0);
   }
   function modal(d: string) {
     clear();
@@ -221,6 +273,7 @@ export default function App() {
   }
   function switchTo(id: string, s: Snapshot) {
     setTarget(id);
+    setDraftTable("");
     setSchema(s);
     setReview(undefined);
     edit("");
@@ -236,6 +289,7 @@ export default function App() {
   }
   function choose(value: string) {
     invalidate();
+    setDraftTable("");
     if (generated.current) edit("");
     generated.current = false;
     ask(value);
@@ -258,13 +312,16 @@ export default function App() {
       generated.current = true;
       edit(raw);
       verify(c, schema);
-      say(
-        (cloud ? "Groq" : "Local assistant") +
-          " drafted a change. Review it before continuing.",
-      );
-      requestAnimationFrame(() =>
-        editor.current?.focus({ preventScroll: false }),
-      );
+    setDraftTable(c.table);
+    say(
+      c.kind === "column"
+        ? `Drafted ${c.table}.${c.column} as optional ${c.type.toLowerCase()}. Review the SQL below.`
+        : (cloud ? "Groq" : "Local assistant") + " drafted a change. Review the SQL below.",
+    );
+    requestAnimationFrame(() => {
+      editor.current?.focus({ preventScroll: true });
+      editor.current?.closest(".editor")?.scrollIntoView({ block: "nearest" });
+    });
     });
   }
   function act(action: string) {
@@ -387,7 +444,7 @@ export default function App() {
     ? "Sample database"
     : profile.connection?.label.split(" · ")[0];
   const alerts = (
-    <div aria-live="polite">
+    <div className="feedback" ref={feedback} aria-live="polite">
       {error && (
         <div role="alert" className="alert">
           <TriangleAlert />
@@ -415,24 +472,50 @@ export default function App() {
     <div className="app">
       <header>
         <button
+          ref={menuButton}
           className="ghost mobile"
           aria-label="Toggle navigation"
+          aria-controls="sidebar"
+          aria-expanded={menu}
           onClick={() => open(!menu)}
         >
           {menu ? <X /> : <Menu />}
         </button>
         <Brand />
         <span className="crumb">
-          <ChevronRight />
-          {profile.user ? profile.user + "’s workspace" : "Personal workspace"}
+          Workspace <ChevronRight />
+          <b>{page === "Studio" ? "Migration studio" : page}</b>
         </span>
-        <div className="right">
-          <button className="ghost docs" onClick={() => modal("Quick guide")}>
-            <BookOpen />
-            Guide
+        <div className="right" inert={menu}>
+          <button
+            className="dbpicker"
+            disabled={disabled}
+            onClick={() => navigate("Connections")}
+            title="Open database connections"
+          >
+            <span className={loading ? "dot pending" : "dot"} />
+            <span>{dbName}</span>
+            <ChevronDown />
+          </button>
+          <button
+            className="ghost icon"
+            title={dark ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+            onClick={() => setDark(!dark)}
+          >
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <button
+            className="ghost icon docs"
+            onClick={() => modal("Quick guide")}
+            aria-label="Quick guide"
+            title="Quick guide"
+          >
+            <CircleHelp />
           </button>
           {profile.user ? (
             <button
+              className="account"
               title="Sign out"
               aria-label={"Sign out of " + profile.user}
               disabled={disabled}
@@ -444,49 +527,39 @@ export default function App() {
                 })
               }
             >
-              {profile.user}
+              <span>{profile.user}</span>
               <LogOut />
             </button>
           ) : (
-            <button className="dark" onClick={() => modal("Sign in")}>
+            <button className="primary sign-in" onClick={() => modal("Sign in")}>
               Sign in <ArrowUpRight />
             </button>
           )}
         </div>
       </header>
-      <aside className={menu ? "open" : ""}>
-        <button
-          className="dbpicker"
-          disabled={disabled}
-          onClick={() => navigate("Connections")}
-        >
-          <span>
-            <Database />
-          </span>
-          <div>
-            <b>{dbName}</b>
-            <small>
-              {demo ? "PostgreSQL · Sandbox" : "PostgreSQL · Read only"}
-            </small>
-          </div>
-          <ChevronRight />
-        </button>
-        <small className="cap">Workspace</small>
-        <nav>
+      {menu && <div className="scrim" aria-hidden="true" onClick={() => open(false)} />}
+      <aside id="sidebar" className={menu ? "open" : ""}>
+        <nav aria-label="Main navigation">
+          <small className="cap">Workspace</small>
           {pages.map(([title, Icon]) => (
-            <button
-              key={title}
-              disabled={!!busy}
-              aria-current={page === title ? "page" : undefined}
-              onClick={() => navigate(title)}
-            >
-              <Icon />
-              {title}
-              {title === "History" && history.length > 0 && (
-                <small>{history.length}</small>
-              )}
-            </button>
+            <Fragment key={title}>
+              {title === "Connections" && <small className="cap">Manage</small>}
+              <button
+                disabled={!!busy}
+                aria-current={page === title ? "page" : undefined}
+                onClick={() => navigate(title)}
+              >
+                <Icon />
+                {title}
+                {title === "History" && history.length > 0 && (
+                  <small>{history.length}</small>
+                )}
+              </button>
+            </Fragment>
           ))}
+          <button className="mobile" onClick={() => modal("Quick guide")}>
+            <CircleHelp /> Quick guide
+          </button>
         </nav>
         <div className="sidebottom">
           <div className="privacy">
@@ -509,188 +582,205 @@ export default function App() {
           </a>
         </div>
       </aside>
-      <main>
+      <main inert={menu}>
         <div className="wrap">
           {page === "Studio" ? (
             <>
-              <section className="banner">
-                <Landscape />
-                <div className="headline">
-                  <span className="cap">
-                    <i />
-                    {demo ? "Sandbox" : "Read only"}
-                  </span>
+              <div className="pageTitle">
+                <div>
                   <h1>Migration studio</h1>
-                  <p>{demo ? "Test a change in a private sample database. No account needed." :
-                    "Check your schema and export SQL. Your database stays read-only."}</p>
+                  <p>{demo
+                    ? "Draft SQL and test it on sample data in your browser."
+                    : "Review your change and export SQL. Your database stays read-only."}</p>
                 </div>
-              </section>
-              <section className="composer card">
-                <label htmlFor="prompt">
-                  <Sparkles />
-                  Describe your change
-                </label>
-                <textarea
-                  disabled={disabled}
-                  id="prompt"
-                  value={prompt}
-                  maxLength={600}
-                  placeholder="Add an optional city column to users…"
-                  onChange={(e) => choose(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (
-                      e.key === "Enter" &&
-                      (e.ctrlKey || e.metaKey) &&
-                      prompt.trim()
-                    )
-                      void draft();
-                  }}
-                />
-                <div className="row">
-                  <button
-                    className="ghost engine"
-                    onClick={() => modal("Quick guide")}
-                  >
-                    <span className="dot" />
-                    Local assistant
-                  </button>
-                  <div className="right">
-                    {profile.cloud && (
-                      <button
-                        disabled={disabled || !prompt.trim()}
-                        onClick={() => modal("Cloud draft")}
-                      >
-                        Use Groq
-                      </button>
-                    )}
-                    <button
-                      disabled={disabled || !prompt.trim()}
-                      className="primary"
-                      onClick={() => draft()}
-                    >
-                      <Sparkles />
-                      Draft SQL
-                    </button>
-                  </div>
-                </div>
-              </section>
-              <div className="examples">
-                <span>Try</span>
-                {examples.slice(0, 4).map(([title, value]) => (
-                  <button
-                    disabled={disabled}
-                    key={title}
-                    onClick={() => example(value)}
-                  >
-                    {title}
-                  </button>
-                ))}
-                <button
-                  className="danger"
-                  disabled={disabled}
-                  onClick={() => example(examples[6][1])}
-                >
-                  Test guard
-                </button>
                 {demo && (
-                  <button
-                    disabled={disabled}
-                    onClick={() => example("Make orders.status unique")}
-                  >
-                    Try duplicates
+                  <button className="reset-sample" aria-label="Reset sandbox" title="Reset sandbox" disabled={disabled} onClick={() => modal("Reset sandbox")}>
+                    <RotateCcw /> <span>Reset sandbox</span>
                   </button>
                 )}
               </div>
-              {!dialog && alerts}
               <div className="panes">
-                <section className="card editor">
-                  <div className="row">
-                    <h2>
-                      <FileCode2 />
-                      SQL editor
-                    </h2>
-                    <div className="right">
+                <div className="draft-column">
+                  <section className="composer card">
+                    <label htmlFor="prompt">
+                      <Sparkles />
+                      Describe your change
+                    </label>
+                    <textarea
+                      disabled={!!busy}
+                      id="prompt"
+                      aria-keyshortcuts="Control+Enter Meta+Enter"
+                      value={prompt}
+                      maxLength={600}
+                      placeholder="Add an optional city column to users…"
+                      onChange={(e) => choose(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (
+                          !disabled && e.key === "Enter" &&
+                          (e.ctrlKey || e.metaKey) &&
+                          prompt.trim()
+                        )
+                          void draft();
+                      }}
+                    />
+                    <div className="row">
                       <button
-                        className="ghost"
-                        disabled={disabled || !sql}
-                        onClick={() => act("save")}
-                        title="Save draft"
+                        className="ghost engine"
+                        onClick={() => modal("Quick guide")}
                       >
-                        <Save />
-                        Save
+                        <span className="dot" />
+                        Local assistant
                       </button>
+                      <div className="right">
+                        {profile.cloud && (
+                          <button
+                            disabled={disabled || !prompt.trim()}
+                            onClick={() => modal("Cloud draft")}
+                          >
+                            Use Groq
+                          </button>
+                        )}
+                        <button
+                          disabled={disabled || !prompt.trim()}
+                          className="primary"
+                          title="Draft SQL (Ctrl or ⌘ + Enter)"
+                          onClick={() => draft()}
+                        >
+                          Draft SQL
+                          {busy === "Drafting SQL" ? <LoaderCircle className="spin" /> : <ArrowRight />}
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                  <div className="examples">
+                    <span>Try</span>
+                    {examples.slice(0, 4).map(([title, value], index) => (
                       <button
-                        className="ghost"
-                        disabled={
-                          !review ||
-                          review.blocked ||
-                          !!review.count ||
-                          (!demo && !review.proof) ||
-                          disabled
-                        }
-                        aria-label="Copy reviewed SQL"
-                        title="Copy reviewed SQL"
-                        onClick={() =>
-                          work("Copying", async () => {
-                            await navigator.clipboard.writeText(
-                              review!.change.sql + ";",
-                            );
-                            copy(true);
-                          })
-                        }
+                        disabled={disabled}
+                        aria-label={title}
+                        key={title}
+                        onClick={() => example(value)}
                       >
-                        {copied ? <Check /> : <Copy />}
+                        {["Add column", "New table"][index] ?? title}
+                      </button>
+                    ))}
+                    <button
+                      className="danger"
+                      disabled={disabled}
+                      onClick={() => example(examples[6][1])}
+                    >
+                      Test guard
+                    </button>
+                    {demo && (
+                      <button
+                        disabled={disabled}
+                        aria-label="Try duplicates"
+                        onClick={() => example("Make orders.status unique")}
+                      >
+                        Duplicates
+                      </button>
+                    )}
+                  </div>
+                  {!dialog && alerts}
+                  <section className="card editor">
+                    <div className="row">
+                      <h2>
+                        <FileCode2 />
+                        SQL editor
+                      </h2>
+                      <div className="right">
+                        <button
+                          className="ghost"
+                          disabled={disabled || !sql}
+                          onClick={() => act("save")}
+                          title="Save draft"
+                        >
+                          <Save />
+                          Save
+                        </button>
+                        <button
+                          className="ghost"
+                          disabled={
+                            !review ||
+                            review.blocked ||
+                            !!review.count ||
+                            (!demo && !review.proof) ||
+                            disabled
+                          }
+                          aria-label="Copy reviewed SQL"
+                          title="Copy reviewed SQL"
+                          onClick={() =>
+                            work("Copying", async () => {
+                              await navigator.clipboard.writeText(
+                                review!.change.sql + ";",
+                              );
+                              copy(true);
+                            })
+                          }
+                        >
+                          {copied ? <Check /> : <Copy />}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="code">
+                      <span ref={gutter} aria-hidden="true">
+                        {Array.from(
+                          { length: Math.max(4, sql.split("\n").length) },
+                          (_, i) => i + 1,
+                        ).join("\n")}
+                      </span>
+                      <textarea
+                        aria-label="SQL editor"
+                        ref={editor}
+                        spellCheck={false}
+                        disabled={!!busy}
+                        maxLength={4000}
+                        placeholder="Draft a change above or write SQL here…"
+                        value={sql}
+                        onChange={(e) => change(e.target.value)}
+                        onScroll={(e) => {
+                          if (gutter.current) gutter.current.scrollTop = e.currentTarget.scrollTop;
+                        }}
+                      />
+                    </div>
+                    <div className="row foot">
+                      <small>PostgreSQL · public</small>
+                      <button
+                        className="primary"
+                        disabled={!sql.trim() || disabled}
+                        onClick={() => act("review")}
+                      >
+                        Review SQL
+                        <ArrowRight />
                       </button>
                     </div>
-                  </div>
-                  <div className="code">
-                    <span aria-hidden="true">
-                      {Array.from(
-                        { length: Math.max(6, sql.split("\n").length) },
-                        (_, i) => i + 1,
-                      ).join("\n")}
-                    </span>
-                    <textarea
-                      aria-label="SQL editor"
-                      ref={editor}
-                      spellCheck={false}
-                      disabled={!!busy}
-                      maxLength={4000}
-                      placeholder="Draft a change above or write SQL here…"
-                      value={sql}
-                      onChange={(e) => change(e.target.value)}
-                    />
-                  </div>
-                  <div className="row foot">
-                    <small>PostgreSQL · public</small>
-                    <button
-                      className="primary"
-                      disabled={!sql.trim() || disabled}
-                      onClick={() => act("review")}
-                    >
-                      Review SQL
-                      <ArrowRight />
-                    </button>
-                  </div>
-                  {review && (
-                    <Result
-                      review={review}
-                      demo={demo}
-                      act={act}
-                      busy={!!busy}
-                      suggestIndex={demo && review.blocked && review.change.kind === "unique" &&
-                        !schema.columns.some(col => col.table_name === review.change.table &&
-                          col.column_name === review.change.column && col.indexed)
-                        ? () => example("Index " + review.change.table + "." + review.change.column)
-                        : undefined}
-                    />
-                  )}
-                </section>
-                <div>
+                    {review && (
+                      <Result
+                        review={review}
+                        demo={demo}
+                        act={act}
+                        busy={!!busy}
+                        suggestIndex={demo && review.blocked && review.change.kind === "unique" &&
+                          !schema.columns.some(col => col.table_name === review.change.table &&
+                            col.column_name === review.change.column && col.indexed)
+                          ? () => example("Index " + review.change.table + "." + review.change.column)
+                          : undefined}
+                      />
+                    )}
+                  </section>
+                </div>
+                <div className="explorer">
                   {loading ? (
-                    <div className="card">Loading PostgreSQL…</div>
+                    <div className="card loading" role="status">
+                      <LoaderCircle className="spin" /> Starting PostgreSQL…
+                    </div>
                   ) : (
-                    <Schema schema={schema} review={review} />
+                    <Schema
+                      key={target + ":" + (review?.change.table ?? draftTable)}
+                      schema={schema}
+                      review={review}
+                      activeTable={review?.change.table ?? draftTable}
+                    />
                   )}
                   <div className="row subtle">
                     <button
@@ -699,18 +789,8 @@ export default function App() {
                       onClick={() => navigate("Schema map")}
                     >
                       <TableProperties />
-                      Schema map
+                      Open schema map <ArrowUpRight />
                     </button>
-                    {demo && (
-                      <button
-                        className="ghost"
-                        disabled={disabled}
-                        onClick={() => modal("Reset sandbox")}
-                      >
-                        <RotateCcw />
-                        Reset
-                      </button>
-                    )}
                   </div>
                 </div>
               </div>
@@ -718,7 +798,17 @@ export default function App() {
           ) : (
             <>
               <div className="pageTitle">
-                <h1>{page}</h1>
+                <div>
+                  <h1>{page}</h1>
+                  <p>
+                    {page === "Schema map" && "Explore the public tables and relationships in " + dbName + "."}
+                    {page === "History" && (profile.user
+                      ? "Find your saved drafts, connected reviews and sample runs from this session."
+                      : "Sample runs stay in this tab. Sign in to save drafts across sessions.")}
+                    {page === "Connections" && "Choose a sandbox or connect a read-only PostgreSQL database."}
+                    {page === "Policy checks" && "See which changes SafeSchema allows and which ones it blocks."}
+                  </p>
+                </div>
                 <button disabled={disabled} onClick={() => navigate("Studio")}>
                   <PanelLeft />
                   Studio
@@ -729,24 +819,40 @@ export default function App() {
               {page === "Schema map" && <Schema schema={schema} expanded />}
               {page === "History" && (
                 <section className="card">
-                  <h2>Migration history</h2>
-                  <p>
-                    {profile.user
-                      ? "Saved drafts and connected reviews belong to your account. Sample runs last for this session."
-                      : "Showing changes from this tab. Sign in to save drafts across sessions."}
-                  </p>
-                  {!history.length && (
-                    <button onClick={() => navigate("Studio")}>
-                      Draft your first migration
-                      <ArrowRight />
-                    </button>
+                  {!history.length ? (
+                    <div className="empty">
+                      <Landscape />
+                      <h2>No migrations yet</h2>
+                      <p>Review your first change in the studio to see it here.</p>
+                      <button className="primary" onClick={() => navigate("Studio")}>
+                        Draft your first migration <ArrowRight />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="row history-tools">
+                      <h2>Migration history <span className="badge">{entries.length}</span></h2>
+                      <label className="search">
+                        <Search />
+                        <input
+                          type="search"
+                          aria-label="Search history"
+                          placeholder="Search SQL, status or database"
+                          value={historySearch}
+                          onChange={e => searchHistory(e.target.value)}
+                        />
+                      </label>
+                    </div>
                   )}
-                  {history.map((entry) => (
+                  {history.length > 0 && !entries.length && (
+                    <div className="empty" role="status">
+                      <h2>No matching changes</h2>
+                      <button onClick={() => searchHistory("")}>Clear search</button>
+                    </div>
+                  )}
+                  {entries.map((entry) => (
                     <article key={entry.id}>
                       <div className="row">
-                        <b>
-                          {entry.state} · {entry.note}
-                        </b>
+                        <div className="record"><b>{entry.state}</b>{entry.note}</div>
                         <small>{new Date(entry.time).toLocaleString()}</small>
                       </div>
                       <p>{entry.database}</p>
@@ -804,10 +910,10 @@ export default function App() {
                       <p>Temporary · in browser</p>
                     </div>
                     <button
-                      disabled={disabled}
-                      onClick={() => work("Opening", () => sample())}
-                    >
-                      {demo ? "Return to sample" : "Use sample"}
+                        disabled={disabled}
+                        onClick={() => demo ? navigate("Studio") : work("Opening", () => sample())}
+                      >
+                        {demo ? "Return to sample" : "Use sample"}
                     </button>
                   </article>
                   {profile.connection ? (
@@ -976,9 +1082,9 @@ export default function App() {
           {dialog === "Quick guide" && (
             <>
               <p>
-                The local assistant uses a small classifier to identify the
-                action and rules to build SQL. It understands the request
-                patterns below. Review the names and types before exporting.
+                Ask for one change at a time. Try “Add a fullname column to the user”.
+                The local assistant uses your schema and infers a type. Check the
+                table, column and type in the draft before you review it.
               </p>
               {examples.map(([title, value, raw]) => (
                 <button

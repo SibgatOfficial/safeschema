@@ -94,12 +94,25 @@ function infer(text: string) {
 // Plain articles can outweigh "add" in the statistical model. Honor an
 // explicit operation first, leaving the classifier for less direct wording.
 function intent(text: string): keyof typeof training {
+  const unique = /\b(unique|uniqueness)\b/.test(text);
+  const required = /\b(required|mandatory|not null)\b/.test(text);
+  if ((unique && (required || /\bindex\b/.test(text))) ||
+      (required && /\bindex\b/.test(text)))
+    throw Error("Request one constraint or index at a time.");
+  if (/^(?:add|create) (?:a |an |the )?unique constraint\b/.test(text))
+    return "unique";
+  if (/^(?:make|set|ensure|enforce)\b/.test(text)) {
+    if (unique) return "unique";
+    if (required) return "required";
+  }
   if (/^(add|create)\b/.test(text)) {
     const object = text.match(/\b(table|column|field|index|constraint|key)\b/)?.[1];
     if (object === "index") return "index";
     if (object === "column" || object === "field") return "column";
-    if (object === "table" && /^create (?:a |an |the )?(?:new )?(?:\w+ )?table\b/.test(text))
+    if (object === "table" && /^(?:create|add) (?:a |an |the )?(?:new )?(?:\w+ )?table\b/.test(text))
       return "table";
+    if ((unique || required) && !/\bconstraint\b/.test(text))
+      throw Error("Name an existing field to constrain, for example “Make users.email unique”.");
     if (/^add\b/.test(text) && /\b(to|in|into|on)\b/.test(text) &&
         !/\b(table with|index|constraint|key|unique|reference|references|relationship|not null|mandatory|required)\b/.test(text))
       return "column";
@@ -120,10 +133,10 @@ function guess(name: string) {
   return "text";
 }
 export function localDraft(input: string, columns: Column[]) {
-  const text = input
+  let text = input
     .trim()
     .toLowerCase()
-    .replace(/['"\x60]/g, "")
+    .replace(/['"\x60’]/g, "")
     .replace(/[?.!]$/, "")
     .replace(/\s+/g, " ")
     .replace(/^(?:please |(?:can|could|would) you |i (?:want|need) (?:you )?to )+/, "")
@@ -151,13 +164,23 @@ export function localDraft(input: string, columns: Column[]) {
     throw Error(
       "Please request one supported change without a default or backfill.",
     );
-  const words: string[] = text.match(/[a-z][a-z0-9_]*/g) || [];
+  if (/\b(?:dont|do not|never|avoid|cancel|without)\b|^(?:show|list|describe|what|where|why|how|tell|explain)\b/.test(text))
+    throw Error("No change drafted. Open Schema map to explore your tables, or ask for one specific change.");
   const names = new Set(columns.map((c) => c.table_name));
   if (/\b(?:non[ -]?nullable|unique index)\b/.test(text))
     throw Error(
       "Add a nullable column first, then check existing values before adding a constraint. Use UNIQUE for a unique key.",
     );
   const kind = intent(text);
+  if (kind === "column") {
+    text = text
+      .replace(/\bint\b/g, "integer")
+      .replace(/\bbool\b/g, "boolean")
+      .replace(/\bstring\b/g, "text")
+      .replace(/\(([a-z]+)\)/g, (original, type) => supported.includes(type) ? type : original)
+      .replace(/ database$/, "");
+  }
+  const words: string[] = text.match(/[a-z][a-z0-9_]*/g) || [];
   let sql: string;
   if (kind === "table") {
     const parts = text.split(/\s+(?:with|having|containing)\s+|\s*\(\s*/);
@@ -173,6 +196,7 @@ export function localDraft(input: string, columns: Column[]) {
             "table",
             "new",
             "for",
+            "add",
             "create",
             "build",
             "define",
@@ -288,12 +312,11 @@ export function localDraft(input: string, columns: Column[]) {
         "data",
         "include",
         "into",
-        "string",
-        table,
         type,
       ]);
+      const destinationIndex = normalized.lastIndexOf(table);
       const parts = words.filter(
-        (w, index) => normalized[index] !== table && !ignore.has(w),
+        (w, index) => index !== destinationIndex && !ignore.has(w),
       );
       if (!parts.length || parts.length > 3 || parts.some((w) => !id(w)))
         throw Error(
