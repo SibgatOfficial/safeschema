@@ -4,6 +4,10 @@
 
 Draft a PostgreSQL change in plain English, inspect the proposed SQL and check what could prevent it from working. The public sandbox runs PostgreSQL in your browser. Connected databases stay read-only.
 
+[![SafeSchema live migration studio with successful dry run and verified rollback](docs/migration-review-demo.jpg)](https://safeschema.vercel.app/)
+
+*Live sandbox review: adding a sample column, previewing the schema change and verifying rollback.*
+
 ## Architecture
 
 ```mermaid
