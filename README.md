@@ -4,6 +4,26 @@
 
 Draft a PostgreSQL change in plain English, inspect the proposed SQL and check what could prevent it from working. The public sandbox runs PostgreSQL in your browser. Connected databases stay read-only.
 
+## Architecture
+
+```mermaid
+flowchart TD
+    UI["React migration studio"] --> Draft["Local intent classifier / SQL builder"]
+    UI --> Manual["Manual SQL editor"]
+    Draft --> Policy["SQL policy and schema checks"]
+    Manual --> Policy
+    Policy --> Sandbox["Browser PGlite sample database"]
+    Sandbox --> Preview["Preview, rollback and verify"]
+    Preview --> Result["Review result / SQL export"]
+    Policy --> API["Node workspace API"]
+    API --> Reader["Read-only PostgreSQL metadata / count checks"]
+    API --> Storage["Encrypted workspace records"]
+    API -. Optional .-> Groq["Groq drafting"]
+    Reader --> Result
+```
+
+The sandbox runs a real PostgreSQL preview in the browser. Connected-database reviews use metadata and fixed count queries only; deployment of exported SQL remains separate.
+
 ## Try it in a minute
 
 1. Start with **Add an optional city to users**. Click **Draft SQL**, then **Review SQL**. Compare the catalog before and inside the transaction. The sandbox rolls back the change and verifies that the original schema is restored.
